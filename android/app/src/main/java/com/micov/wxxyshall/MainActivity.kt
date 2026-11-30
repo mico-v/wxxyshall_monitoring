@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
 import com.micov.wxxyshall.ui.WxxyshallRoot
 import com.micov.wxxyshall.ui.theme.WxxyshallTheme
@@ -14,8 +16,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val settings = (application as WxxyshallApp).container.appSettings
         setContent {
-            WxxyshallTheme {
+            val themeMode by settings.themeMode.collectAsStateWithLifecycle()
+            WxxyshallTheme(themeMode) {
                 WxxyshallRoot(this)
             }
         }

@@ -1,10 +1,17 @@
 package com.micov.wxxyshall.data
 
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.map
 import com.micov.wxxyshall.data.local.ReadingDao
 import com.micov.wxxyshall.data.local.ReadingEntity
 import com.micov.wxxyshall.data.local.toDomain
 import com.micov.wxxyshall.domain.Reading
+import com.micov.wxxyshall.domain.ReadingSort
+import com.micov.wxxyshall.domain.ReadingTableSummary
 import com.micov.wxxyshall.domain.Target
+import com.micov.wxxyshall.domain.buildReadingsCsv
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -21,6 +28,48 @@ class ReadingRepository(
         dao.observeLatest().map { rows ->
             rows.associate { it.targetKey to it.toDomain() }
         }
+
+    fun paged(
+        targetKey: String,
+        days: Int,
+        sort: ReadingSort,
+    ): Flow<PagingData<Reading>> {
+        val cutoff = cutoffEpoch(days)
+        return Pager(
+            config = PagingConfig(
+                pageSize = 50,
+                initialLoadSize = 100,
+                prefetchDistance = 20,
+                enablePlaceholders = false,
+            ),
+            pagingSourceFactory = {
+                when (sort) {
+                    ReadingSort.NEWEST -> dao.pagingNewest(targetKey, cutoff)
+                    ReadingSort.OLDEST -> dao.pagingOldest(targetKey, cutoff)
+                }
+            },
+        ).flow.map { data ->
+            data.map { it.toDomain() }
+        }
+    }
+
+    fun summary(targetKey: String, days: Int): Flow<ReadingTableSummary> {
+        val cutoff = cutoffEpoch(days)
+        return dao.observeSummary(targetKey, cutoff).map {
+            ReadingTableSummary(
+                sampleCount = it.sampleCount,
+                firstEpoch = it.firstEpoch,
+                lastEpoch = it.lastEpoch,
+                minSurplus = it.minSurplus,
+                maxSurplus = it.maxSurplus,
+            )
+        }
+    }
+
+    suspend fun exportCsv(targetKey: String, days: Int): String {
+        val rows = dao.exportRows(targetKey, cutoffEpoch(days)).map { it.toDomain() }
+        return buildReadingsCsv(rows)
+    }
 
     suspend fun latest(targetKey: String): Reading? = dao.latest(targetKey)?.toDomain()
 
@@ -41,4 +90,11 @@ class ReadingRepository(
         )
         return reading
     }
+
+    private fun cutoffEpoch(days: Int): Long =
+        if (days > 0) {
+            System.currentTimeMillis() / 1000 - days * 86_400L
+        } else {
+            0L
+        }
 }

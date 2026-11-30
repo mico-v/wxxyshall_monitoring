@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -44,6 +45,47 @@ interface ReadingDao {
 
     @Query("SELECT * FROM readings WHERE targetKey = :key ORDER BY epoch ASC, id ASC LIMIT 10000")
     fun observeByTarget(key: String): Flow<List<ReadingEntity>>
+
+    @Query(
+        """
+        SELECT * FROM readings
+        WHERE targetKey = :key AND (:cutoffEpoch = 0 OR epoch >= :cutoffEpoch)
+        ORDER BY epoch DESC, id DESC
+        """,
+    )
+    fun pagingNewest(key: String, cutoffEpoch: Long): PagingSource<Int, ReadingEntity>
+
+    @Query(
+        """
+        SELECT * FROM readings
+        WHERE targetKey = :key AND (:cutoffEpoch = 0 OR epoch >= :cutoffEpoch)
+        ORDER BY epoch ASC, id ASC
+        """,
+    )
+    fun pagingOldest(key: String, cutoffEpoch: Long): PagingSource<Int, ReadingEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS sampleCount,
+               MIN(epoch) AS firstEpoch,
+               MAX(epoch) AS lastEpoch,
+               MIN(surplusCharge) AS minSurplus,
+               MAX(surplusCharge) AS maxSurplus
+        FROM readings
+        WHERE targetKey = :key AND (:cutoffEpoch = 0 OR epoch >= :cutoffEpoch)
+        """,
+    )
+    fun observeSummary(key: String, cutoffEpoch: Long): Flow<ReadingSummaryProjection>
+
+    @Query(
+        """
+        SELECT * FROM readings
+        WHERE targetKey = :key AND (:cutoffEpoch = 0 OR epoch >= :cutoffEpoch)
+        ORDER BY epoch ASC, id ASC
+        LIMIT 10000
+        """,
+    )
+    suspend fun exportRows(key: String, cutoffEpoch: Long): List<ReadingEntity>
 
     @Query("SELECT * FROM readings WHERE targetKey = :key ORDER BY epoch DESC, id DESC LIMIT 1")
     suspend fun latest(key: String): ReadingEntity?

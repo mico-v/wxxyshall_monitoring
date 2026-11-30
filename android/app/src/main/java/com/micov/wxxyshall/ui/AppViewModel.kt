@@ -3,24 +3,39 @@ package com.micov.wxxyshall.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
 import com.micov.wxxyshall.WxxyshallApp
 import com.micov.wxxyshall.domain.Option
 import com.micov.wxxyshall.domain.PendingPayment
 import com.micov.wxxyshall.domain.Reading
+import com.micov.wxxyshall.domain.ReadingSort
+import com.micov.wxxyshall.domain.ReadingTableSummary
 import com.micov.wxxyshall.domain.RechargeOrder
 import com.micov.wxxyshall.domain.SchoolException
 import com.micov.wxxyshall.domain.SchoolSession
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.domain.TargetDraft
+import com.micov.wxxyshall.domain.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class OrdersUiState(
+    val status: Int = 1,
+    val orders: List<RechargeOrder> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val loadedAt: Long? = null,
+)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as WxxyshallApp).container
@@ -36,6 +51,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _preparedPayment = MutableStateFlow<PendingPayment?>(null)
     val preparedPayment: StateFlow<PendingPayment?> = _preparedPayment.asStateFlow()
     val biometricPaymentsEnabled = container.appSettings.biometricPaymentsEnabled
+    val themeMode = container.appSettings.themeMode
+    val recentReadingLimit = container.appSettings.recentReadingLimit
+    private val _ordersUiState = MutableStateFlow(OrdersUiState())
+    val ordersUiState: StateFlow<OrdersUiState> = _ordersUiState.asStateFlow()
+    private val _cachedOrders = MutableStateFlow<Map<String, RechargeOrder>>(emptyMap())
+    val cachedOrders: StateFlow<Map<String, RechargeOrder>> = _cachedOrders.asStateFlow()
+    private val orderCache = mutableMapOf<Int, List<RechargeOrder>>()
+    private val orderLoadedAt = mutableMapOf<Int, Long>()
+    private var ordersJob: Job? = null
 
     val targets: StateFlow<List<Target>> = container.targetRepository.targets.stateIn(
         viewModelScope,
@@ -92,6 +116,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _preparedPayment.value = null
             _session.value = null
             _message.value = null
+            clearOrdersCache()
         }
     }
 
@@ -106,6 +131,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun readings(targetKey: String): Flow<List<Reading>> =
         container.readingRepository.observe(targetKey)
+
+    fun pagedReadings(
+        targetKey: String,
+        days: Int,
+        sort: ReadingSort,
+    ): Flow<PagingData<Reading>> =
+        container.readingRepository.paged(targetKey, days, sort)
+
+    fun readingSummary(targetKey: String, days: Int): Flow<ReadingTableSummary> =
+        container.readingRepository.summary(targetKey, days)
+
+    suspend fun exportReadingsCsv(targetKey: String, days: Int): String =
+        withContext(Dispatchers.IO) {
+            container.readingRepository.exportCsv(targetKey, days)
+        }
 
     suspend fun loadCampuses(): Result<List<Option>> = schoolCall {
         container.chargeClient(requireSession()).listCampuses()
@@ -133,8 +173,73 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.targetRepository.delete(target.key)
     }
 
-    suspend fun loadOrders(status: Int): Result<List<RechargeOrder>> = schoolCall {
-        container.rechargeRepository.listOrders(status)
+    fun ensureOrdersLoaded() {
+        val status = _ordersUiState.value.status
+        if (orderCache.containsKey(status) || ordersJob?.isActive == true) return
+        loadOrders(status)
+    }
+
+    fun selectOrderStatus(status: Int) {
+        if (status != 0 && status != 1) return
+        ordersJob?.cancel()
+        val cached = orderCache[status]
+        _ordersUiState.value = OrdersUiState(
+            status = status,
+            orders = cached.orEmpty(),
+            loading = cached == null,
+            loadedAt = orderLoadedAt[status],
+        )
+        if (cached == null) loadOrders(status)
+    }
+
+    fun refreshOrders() {
+        loadOrders(_ordersUiState.value.status, force = true)
+    }
+
+    private fun loadOrders(status: Int, force: Boolean = false) {
+        val cached = orderCache[status]
+        if (!force && cached != null) return
+        ordersJob?.cancel()
+        _ordersUiState.update {
+            if (it.status == status) {
+                it.copy(
+                    orders = cached ?: it.orders,
+                    loading = true,
+                    error = null,
+                )
+            } else {
+                OrdersUiState(status = status, orders = cached.orEmpty(), loading = true)
+            }
+        }
+        ordersJob = viewModelScope.launch {
+            schoolCall {
+                container.rechargeRepository.listOrders(status)
+            }.onSuccess { orders ->
+                val loadedAt = System.currentTimeMillis()
+                orderCache[status] = orders
+                orderLoadedAt[status] = loadedAt
+                _cachedOrders.value = orderCache.values
+                    .flatten()
+                    .associateBy(RechargeOrder::orderId)
+                if (_ordersUiState.value.status == status) {
+                    _ordersUiState.value = OrdersUiState(
+                        status = status,
+                        orders = orders,
+                        loadedAt = loadedAt,
+                    )
+                }
+            }.onFailure { error ->
+                if (_ordersUiState.value.status == status) {
+                    _ordersUiState.update {
+                        it.copy(
+                            orders = cached ?: it.orders,
+                            loading = false,
+                            error = error.message ?: "订单查询失败",
+                        )
+                    }
+                }
+            }
+        }
     }
 
     suspend fun createRecharge(target: Target, amount: Double): Result<PendingPayment> = schoolCall {
@@ -165,12 +270,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _preparedPayment.value = null
     }
 
+    suspend fun cancelPendingOrder(orderId: String): Result<Unit> = schoolCall {
+        container.rechargeRepository.cancelPendingOrder(orderId)
+        _preparedPayment.value = null
+    }
+
     fun clearPreparedPayment() {
         _preparedPayment.value = null
     }
 
     fun setBiometricPaymentsEnabled(enabled: Boolean) {
         container.appSettings.setBiometricPaymentsEnabled(enabled)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        container.appSettings.setThemeMode(mode)
+    }
+
+    fun setRecentReadingLimit(limit: Int) {
+        container.appSettings.setRecentReadingLimit(limit)
     }
 
     private fun requireSession(): SchoolSession =
@@ -188,8 +306,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     container.sessionStore.clear()
                     container.clearChargeSessions()
                     _session.value = null
+                    clearOrdersCache()
                 }
                 Result.failure(error)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 Result.failure(error)
             }
@@ -208,5 +329,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         require(Regex("\\d{2}:\\d{2}").matches(draft.notifyTime)) {
             "每日通知时间必须是 HH:MM"
         }
+    }
+
+    private fun clearOrdersCache() {
+        ordersJob?.cancel()
+        orderCache.clear()
+        orderLoadedAt.clear()
+        _cachedOrders.value = emptyMap()
+        _ordersUiState.value = OrdersUiState()
     }
 }

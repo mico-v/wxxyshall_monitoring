@@ -17,6 +17,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -59,46 +60,37 @@ fun AddRoomScreen(
     var notifyMode by remember { mutableStateOf(existing?.notifyMode ?: NotificationMode.ALERT) }
     var notifyTime by remember { mutableStateOf(existing?.notifyTime ?: "08:00") }
     var threshold by remember { mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString()) }
-    var loading by remember { mutableStateOf(false) }
+    var loadingOptions by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        loading = true
-        viewModel.loadCampuses()
-            .onSuccess { campuses = it }
-            .onFailure { error = it.message ?: "校区加载失败" }
-        if (existing != null) {
-            viewModel.loadBuildings(existing.campus).onSuccess { buildings = it }
-            viewModel.loadRooms(existing.campus, existing.building).onSuccess { rooms = it }
-        }
-        loading = false
-    }
-
-    LaunchedEffect(campus) {
-        if (campus.isBlank()) return@LaunchedEffect
-        if (campus != existing?.campus || buildings.isEmpty()) {
-            viewModel.loadBuildings(campus).onSuccess {
-                buildings = it
-                if (campus != existing?.campus) {
-                    building = ""
-                    room = ""
-                }
+    LaunchedEffect(existing?.key) {
+        loadingOptions = true
+        try {
+            viewModel.loadCampuses()
+                .onSuccess { campuses = it }
+                .onFailure { error = it.message ?: "校区加载失败" }
+            if (existing != null) {
+                viewModel.loadBuildings(existing.campus)
+                    .onSuccess { buildings = it }
+                    .onFailure { error = it.message ?: "楼栋加载失败" }
+                viewModel.loadRooms(existing.campus, existing.building)
+                    .onSuccess { rooms = it }
+                    .onFailure { error = it.message ?: "房间加载失败" }
             }
-        }
-    }
-    LaunchedEffect(campus, building) {
-        if (campus.isBlank() || building.isBlank()) return@LaunchedEffect
-        if (campus != existing?.campus || building != existing?.building || rooms.isEmpty()) {
-            viewModel.loadRooms(campus, building).onSuccess {
-                rooms = it
-                if (campus != existing?.campus || building != existing?.building) room = ""
-            }
+        } finally {
+            loadingOptions = false
         }
     }
 
     Scaffold(
         topBar = {
-            PageTopBar(if (existing == null) "添加宿舍" else "编辑宿舍", onBack)
+            Column {
+                PageTopBar(if (existing == null) "添加宿舍" else "编辑宿舍", onBack)
+                if (loadingOptions || saving) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -111,7 +103,27 @@ fun AddRoomScreen(
                     label = "校区",
                     value = optionName(campuses, campus),
                     options = campuses,
-                    onSelected = { campus = it.value },
+                    enabled = !loadingOptions,
+                    onSelected = { option ->
+                        if (option.value != campus) {
+                            campus = option.value
+                            building = ""
+                            room = ""
+                            buildings = emptyList()
+                            rooms = emptyList()
+                            scope.launch {
+                                loadingOptions = true
+                                error = ""
+                                try {
+                                    viewModel.loadBuildings(option.value)
+                                        .onSuccess { buildings = it }
+                                        .onFailure { error = it.message ?: "楼栋加载失败" }
+                                } finally {
+                                    loadingOptions = false
+                                }
+                            }
+                        }
+                    },
                 )
             }
             item {
@@ -119,8 +131,25 @@ fun AddRoomScreen(
                     label = "楼栋",
                     value = optionName(buildings, building),
                     options = buildings,
-                    enabled = campus.isNotBlank(),
-                    onSelected = { building = it.value },
+                    enabled = campus.isNotBlank() && !loadingOptions,
+                    onSelected = { option ->
+                        if (option.value != building) {
+                            building = option.value
+                            room = ""
+                            rooms = emptyList()
+                            scope.launch {
+                                loadingOptions = true
+                                error = ""
+                                try {
+                                    viewModel.loadRooms(campus, option.value)
+                                        .onSuccess { rooms = it }
+                                        .onFailure { error = it.message ?: "房间加载失败" }
+                                } finally {
+                                    loadingOptions = false
+                                }
+                            }
+                        }
+                    },
                 )
             }
             item {
@@ -128,7 +157,7 @@ fun AddRoomScreen(
                     label = "房间",
                     value = optionName(rooms, room),
                     options = rooms,
-                    enabled = building.isNotBlank(),
+                    enabled = building.isNotBlank() && !loadingOptions,
                     onSelected = { room = it.value },
                 )
             }
@@ -199,7 +228,8 @@ fun AddRoomScreen(
             }
             item {
                 Button(
-                    enabled = !loading &&
+                    enabled = !loadingOptions &&
+                        !saving &&
                         campus.isNotBlank() &&
                         building.isNotBlank() &&
                         room.isNotBlank(),
@@ -215,17 +245,20 @@ fun AddRoomScreen(
                             lowBalanceThreshold = threshold.toDoubleOrNull() ?: -1.0,
                         )
                         scope.launch {
-                            loading = true
+                            saving = true
                             error = ""
-                            viewModel.saveTarget(existing, draft)
-                                .onSuccess { onSaved() }
-                                .onFailure { error = it.message ?: "保存失败" }
-                            loading = false
+                            try {
+                                viewModel.saveTarget(existing, draft)
+                                    .onSuccess { onSaved() }
+                                    .onFailure { error = it.message ?: "保存失败" }
+                            } finally {
+                                saving = false
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
                 ) {
-                    Text(if (loading) "保存中…" else "保存配置")
+                    Text(if (saving) "保存中…" else "保存配置")
                 }
             }
         }

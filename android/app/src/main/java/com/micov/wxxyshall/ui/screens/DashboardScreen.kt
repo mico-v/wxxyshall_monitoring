@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -43,7 +42,6 @@ fun DashboardScreen(
     viewModel: AppViewModel,
     onRoom: (Target) -> Unit,
     onAdd: () -> Unit,
-    onSettings: () -> Unit,
 ) {
     val targets by viewModel.targets.collectAsStateWithLifecycle()
     val latest by viewModel.latestReadings.collectAsStateWithLifecycle()
@@ -58,9 +56,6 @@ fun DashboardScreen(
                 actions = {
                     IconButton(onClick = viewModel::collectNow) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "立即采集")
-                    }
-                    IconButton(onClick = onSettings) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "设置")
                     }
                 },
             )

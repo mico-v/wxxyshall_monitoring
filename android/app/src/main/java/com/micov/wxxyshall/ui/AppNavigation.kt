@@ -5,16 +5,22 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -31,7 +37,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -44,8 +49,10 @@ import com.micov.wxxyshall.MainActivity
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
 import com.micov.wxxyshall.ui.screens.DashboardScreen
 import com.micov.wxxyshall.ui.screens.LoginScreen
+import com.micov.wxxyshall.ui.screens.OrderDetailScreen
 import com.micov.wxxyshall.ui.screens.OrdersScreen
 import com.micov.wxxyshall.ui.screens.RechargeScreen
+import com.micov.wxxyshall.ui.screens.ReadingTableScreen
 import com.micov.wxxyshall.ui.screens.RoomDetailScreen
 import com.micov.wxxyshall.ui.screens.SettingsScreen
 
@@ -56,6 +63,8 @@ private object Routes {
     const val ROOM = "room?campus={campus}&building={building}&room={room}"
     const val EDIT_ROOM = "edit-room?key={key}"
     const val RECHARGE = "recharge?campus={campus}&building={building}&room={room}"
+    const val READINGS = "readings?key={key}"
+    const val ORDER_DETAIL = "order?orderId={orderId}"
 
     fun room(campus: String, building: String, room: String): String =
         "room?campus=${android.net.Uri.encode(campus)}" +
@@ -69,6 +78,12 @@ private object Routes {
         "recharge?campus=${android.net.Uri.encode(campus)}" +
             "&building=${android.net.Uri.encode(building)}" +
             "&room=${android.net.Uri.encode(room)}"
+
+    fun readings(key: String): String =
+        "readings?key=${android.net.Uri.encode(key)}"
+
+    fun orderDetail(orderId: String): String =
+        "order?orderId=${android.net.Uri.encode(orderId)}"
 }
 
 @Composable
@@ -103,8 +118,10 @@ fun WxxyshallRoot(activity: MainActivity) {
     }
 
     if (!ready) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+        Box(Modifier.fillMaxSize()) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+            )
         }
         return
     }
@@ -159,18 +176,25 @@ private fun MainNavigation(
                 NavigationBar {
                     listOf(
                         Triple(Routes.DASHBOARD, "总览", Icons.Outlined.Home),
-                        Triple(Routes.ORDERS, "订单", Icons.AutoMirrored.Outlined.ReceiptLong),
+                        Triple(Routes.ORDERS, "订单", Icons.AutoMirrored.Outlined.List),
                         Triple(Routes.SETTINGS, "设置", Icons.Outlined.Settings),
                     ).forEach { (destination, label, icon) ->
                         NavigationBarItem(
                             selected = route == destination,
                             onClick = {
-                                navController.navigate(destination) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+                                if (route == destination) return@NavigationBarItem
+                                if (destination == Routes.DASHBOARD) {
+                                    navController.popBackStack(
+                                        route = Routes.DASHBOARD,
+                                        inclusive = false,
+                                    )
+                                } else {
+                                    navController.navigate(destination) {
+                                        popUpTo(Routes.DASHBOARD) {
+                                            saveState = false
+                                        }
+                                        launchSingleTop = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
                                 }
                             },
                             icon = { Icon(icon, contentDescription = label) },
@@ -185,6 +209,18 @@ private fun MainNavigation(
             navController = navController,
             startDestination = Routes.DASHBOARD,
             modifier = Modifier.padding(padding),
+            enterTransition = {
+                fadeIn(tween(180)) + slideInHorizontally(tween(240)) { it / 7 }
+            },
+            exitTransition = {
+                fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { -it / 10 }
+            },
+            popEnterTransition = {
+                fadeIn(tween(180)) + slideInHorizontally(tween(240)) { -it / 7 }
+            },
+            popExitTransition = {
+                fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { it / 10 }
+            },
         ) {
             composable(Routes.DASHBOARD) {
                 DashboardScreen(
@@ -193,7 +229,6 @@ private fun MainNavigation(
                         navController.navigate(Routes.room(target.campus, target.building, target.room))
                     },
                     onAdd = { navController.navigate(Routes.editRoom()) },
-                    onSettings = { navController.navigate(Routes.SETTINGS) },
                 )
             }
             composable(
@@ -228,6 +263,22 @@ private fun MainNavigation(
                             )
                         }
                     },
+                    onOpenTable = {
+                        target?.let { navController.navigate(Routes.readings(it.key)) }
+                    },
+                )
+            }
+            composable(
+                route = Routes.READINGS,
+                arguments = listOf(
+                    navArgument("key") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                val key = entry.arguments?.getString("key").orEmpty()
+                ReadingTableScreen(
+                    viewModel = viewModel,
+                    target = targets.firstOrNull { it.key == key },
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(
@@ -267,18 +318,27 @@ private fun MainNavigation(
                 )
             }
             composable(Routes.ORDERS) {
-                OrdersScreen(viewModel, onDashboard = {
-                    navController.navigate(Routes.DASHBOARD) {
-                        launchSingleTop = true
-                    }
-                })
+                OrdersScreen(
+                    viewModel = viewModel,
+                    onOrder = { order ->
+                        navController.navigate(Routes.orderDetail(order.orderId))
+                    },
+                )
+            }
+            composable(
+                route = Routes.ORDER_DETAIL,
+                arguments = listOf(
+                    navArgument("orderId") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                OrderDetailScreen(
+                    viewModel = viewModel,
+                    orderId = entry.arguments?.getString("orderId").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(
-                    viewModel = viewModel,
-                    onEditTarget = { navController.navigate(Routes.editRoom(it.key)) },
-                    onAddTarget = { navController.navigate(Routes.editRoom()) },
-                )
+                SettingsScreen(viewModel)
             }
         }
     }

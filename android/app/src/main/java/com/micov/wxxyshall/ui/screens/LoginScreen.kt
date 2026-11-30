@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -36,11 +37,30 @@ import com.micov.wxxyshall.ui.AppViewModel
 
 @Composable
 fun LoginScreen(viewModel: AppViewModel, snackbar: SnackbarHostState) {
+    val busy by viewModel.loginBusy.collectAsStateWithLifecycle()
+    LoginContent(
+        busy = busy,
+        snackbar = snackbar,
+        onLogin = viewModel::login,
+    )
+}
+
+@Composable
+internal fun LoginContent(
+    busy: Boolean,
+    snackbar: SnackbarHostState,
+    onLogin: (String, String) -> Unit,
+) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val busy by viewModel.loginBusy.collectAsStateWithLifecycle()
-
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            if (busy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+    ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -89,7 +109,7 @@ fun LoginScreen(viewModel: AppViewModel, snackbar: SnackbarHostState) {
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
-                    viewModel.login(username, password)
+                    onLogin(username, password)
                     password = ""
                 },
                 enabled = !busy && username.isNotBlank() && password.isNotBlank(),

@@ -55,6 +55,7 @@ fun ReadingEntity.toDomain(): Reading {
         show = show,
         raw = raw,
         epoch = epoch,
+        id = id,
     )
 }
 

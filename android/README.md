@@ -2,8 +2,13 @@
 
 纯本地 Android 客户端，直接调用学校接口完成登录、宿舍余额采集、历史记录、原生通知、订单查询和校园卡充值，不依赖本项目的 Go 服务。
 
+当前客户端版本为 `0.2.0`（`versionCode 2`）。
+
 开发进度、验收结果、签名 key 状态和已知风险见
 [`docs/ANDROID_CLIENT_PROGRESS.md`](../docs/ANDROID_CLIENT_PROGRESS.md)。
+
+数据表和列表性能所参考的 Android 项目见
+[`docs/ANDROID_UI_REFERENCES.md`](../docs/ANDROID_UI_REFERENCES.md)。
 
 ## 环境
 
@@ -13,6 +18,8 @@
 - Android 8.0（API 26）或更高版本的设备
 
 本工程通过 Gradle Wrapper 固定 Gradle 8.14.4。`local.properties` 和签名文件已被 Git 忽略。
+
+注意：运行 `connectedDebugAndroidTest` 会重装目标应用并清理登录数据，测试完成后需要重新登录。
 
 ```bash
 export JAVA_HOME=/path/to/jdk-17
@@ -27,6 +34,9 @@ Debug APK 位于：
 ```text
 app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Release 构建启用 R8、资源压缩和图标裁剪，当前约 2.47 MB。应用图标包含
+Android 13+ Themed App Icon 所需的 monochrome 资源。
 
 安装到通过 ADB 连接的设备：
 

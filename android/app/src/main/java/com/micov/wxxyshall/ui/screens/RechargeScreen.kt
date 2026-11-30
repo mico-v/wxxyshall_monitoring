@@ -11,16 +11,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -120,7 +121,14 @@ fun RechargeScreen(
     }
 
     Scaffold(
-        topBar = { PageTopBar("校园卡充值", onBack) },
+        topBar = {
+            Column {
+                PageTopBar("校园卡充值", onBack)
+                if (busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+        },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
@@ -267,7 +275,7 @@ fun RechargeScreen(
                             },
                             enabled = indexes.isNotEmpty() && !busy,
                         ) {
-                            Icon(Icons.AutoMirrored.Outlined.Backspace, contentDescription = "退格")
+                            Icon(Icons.Outlined.Clear, contentDescription = "退格")
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -392,7 +400,7 @@ private fun AmountEntry(
             enabled = !busy && amount != null && amount in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Icon(Icons.Outlined.Payments, contentDescription = null)
+            Icon(Icons.Outlined.ShoppingCart, contentDescription = null)
             Text(
                 if (busy) "正在创建订单…" else "创建待支付订单",
                 modifier = Modifier.padding(start = 8.dp),

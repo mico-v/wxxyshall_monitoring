@@ -3,6 +3,7 @@ package com.micov.wxxyshall.data.local
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -79,5 +80,37 @@ class AppDatabaseTest {
         assertEquals(11.8, database.readingDao().latest(target.key)?.surplusCharge ?: 0.0, 0.001)
         assertEquals(1, database.readingDao().observeLatest().first().size)
         assertEquals(1, database.targetDao().due(300).size)
+    }
+
+    @Test
+    fun paginatesReadingsAndComputesSummary() = runBlocking {
+        val targetKey = "A|B|C"
+        repeat(5) { index ->
+            database.readingDao().insert(
+                ReadingEntity(
+                    targetKey = targetKey,
+                    label = "测试宿舍",
+                    campus = "A",
+                    building = "B",
+                    room = "C",
+                    epoch = 100L + index,
+                    surplusCharge = 20.0 - index,
+                    totalUsage = 100.0 + index,
+                    showJson = "{}",
+                    rawJson = "{}",
+                ),
+            )
+        }
+
+        val newest = database.readingDao()
+            .pagingNewest(targetKey, 0)
+            .load(PagingSource.LoadParams.Refresh(key = null, loadSize = 3, placeholdersEnabled = false))
+            as PagingSource.LoadResult.Page
+        val summary = database.readingDao().observeSummary(targetKey, 0).first()
+
+        assertEquals(listOf(104L, 103L, 102L), newest.data.map { it.epoch })
+        assertEquals(5, summary.sampleCount)
+        assertEquals(16.0, summary.minSurplus ?: 0.0, 0.001)
+        assertEquals(20.0, summary.maxSurplus ?: 0.0, 0.001)
     }
 }

@@ -12,6 +12,19 @@ const val DEFAULT_LOW_BALANCE_THRESHOLD = 10.0
 const val DEFAULT_DAILY_NOTIFY_TIME = "08:00"
 const val MIN_RECHARGE_AMOUNT = 1.0
 const val MAX_RECHARGE_AMOUNT = 500.0
+const val DEFAULT_RECENT_READING_LIMIT = 20
+val RECENT_READING_LIMIT_OPTIONS = listOf(10, 20, 50, 100)
+
+enum class ThemeMode(val wireValue: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromWire(value: String?): ThemeMode =
+            entries.firstOrNull { it.wireValue == value } ?: SYSTEM
+    }
+}
 
 data class SchoolSession(
     val accessToken: String,
@@ -39,10 +52,24 @@ data class Reading(
     val show: Map<String, String>,
     val raw: Map<String, String>,
     val epoch: Long = System.currentTimeMillis() / 1000,
+    val id: Long = 0,
 ) {
     val totalUsage: Double?
         get() = show["电表总用电量"]?.trim()?.toDoubleOrNull()
 }
+
+enum class ReadingSort {
+    NEWEST,
+    OLDEST,
+}
+
+data class ReadingTableSummary(
+    val sampleCount: Int,
+    val firstEpoch: Long?,
+    val lastEpoch: Long?,
+    val minSurplus: Double?,
+    val maxSurplus: Double?,
+)
 
 data class RechargeOrder(
     val orderId: String,

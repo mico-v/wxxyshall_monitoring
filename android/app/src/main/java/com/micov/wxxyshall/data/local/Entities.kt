@@ -42,6 +42,14 @@ data class ReadingEntity(
     val rawJson: String,
 )
 
+data class ReadingSummaryProjection(
+    val sampleCount: Int,
+    val firstEpoch: Long?,
+    val lastEpoch: Long?,
+    val minSurplus: Double?,
+    val maxSurplus: Double?,
+)
+
 @Entity(tableName = "notification_state")
 data class NotificationStateEntity(
     @PrimaryKey val targetKey: String,

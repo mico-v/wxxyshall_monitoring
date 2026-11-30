@@ -167,6 +167,29 @@ class RechargeRepository(
         pendingRepository.delete(orderId)
     }
 
+    suspend fun cancelPendingOrder(orderId: String) {
+        val localPayment = pendingRepository.get(orderId)
+        if (localPayment != null &&
+            localPayment.stage in setOf(
+                PaymentStage.SUBMITTING,
+                PaymentStage.SUBMITTED,
+                PaymentStage.UNKNOWN,
+            )
+        ) {
+            throw SchoolException(
+                SchoolErrorKind.BAD_RESPONSE,
+                "该订单支付结果可能已经提交，不能直接取消",
+            )
+        }
+        val client = client()
+        val (order, _) = client.getOrder(orderId)
+        if (order.status != 0) {
+            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "只能取消待支付订单")
+        }
+        client.cancelOrder(orderId)
+        pendingRepository.delete(orderId)
+    }
+
     private suspend fun client(): SchoolChargeClient {
         val session = sessionStore.load()
             ?: throw SchoolException(SchoolErrorKind.AUTH, "请先登录学校账号")
