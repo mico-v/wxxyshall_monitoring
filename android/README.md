@@ -53,7 +53,16 @@ JAVA_TOOL_OPTIONS='-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 -Dhttps.prox
 
 ## 正式签名
 
-Release APK 只有在以下四个环境变量均存在时才会签名：
+本地优先使用被 Git 忽略的 `android/keystore.properties`：
+
+```properties
+storeFile=/absolute/path/to/wxxyshall-release.jks
+storePassword=...
+keyAlias=wxxyshall
+keyPassword=...
+```
+
+也可以改用以下四个环境变量；环境变量优先于属性文件：
 
 ```text
 ANDROID_KEYSTORE_FILE
@@ -62,7 +71,7 @@ ANDROID_KEY_ALIAS
 ANDROID_KEY_PASSWORD
 ```
 
-签名私钥不得提交到仓库：
+签名私钥和 `keystore.properties` 不得提交到仓库：
 
 ```bash
 export ANDROID_KEYSTORE_FILE=/secure/path/wxxyshall-release.jks
@@ -71,6 +80,36 @@ export ANDROID_KEY_ALIAS='...'
 export ANDROID_KEY_PASSWORD='...'
 ./gradlew assembleRelease
 ```
+
+Release APK 位于：
+
+```text
+app/build/outputs/apk/release/app-release.apk
+```
+
+验证签名：
+
+```bash
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs \
+  app/build/outputs/apk/release/app-release.apk
+```
+
+GitHub Actions 的 tag 发布使用以下 Secrets：
+
+```text
+ANDROID_KEYSTORE_BASE64
+ANDROID_KEYSTORE_PASSWORD
+ANDROID_KEY_ALIAS
+ANDROID_KEY_PASSWORD
+```
+
+Keystore 转 Base64：
+
+```bash
+base64 -w0 /secure/path/wxxyshall-release.jks > wxxyshall-release.jks.b64
+```
+
+keystore 是应用升级身份，必须离线备份，并确认 GitHub Release 后续始终使用同一份 key。
 
 ## 运行约束
 

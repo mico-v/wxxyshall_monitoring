@@ -7,12 +7,15 @@ import androidx.paging.map
 import com.micov.wxxyshall.data.local.ReadingDao
 import com.micov.wxxyshall.data.local.ReadingEntity
 import com.micov.wxxyshall.data.local.toDomain
+import com.micov.wxxyshall.data.local.toLiteDomain
 import com.micov.wxxyshall.domain.Reading
 import com.micov.wxxyshall.domain.ReadingSort
 import com.micov.wxxyshall.domain.ReadingTableSummary
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.domain.buildReadingsCsv
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -22,12 +25,19 @@ class ReadingRepository(
     private val json: Json = Json,
 ) {
     fun observe(targetKey: String): Flow<List<Reading>> =
-        dao.observeByTarget(targetKey).map { rows -> rows.map { it.toDomain() } }
+        dao.observeByTarget(targetKey)
+            .map { rows -> rows.map { it.toDomain() } }
+            .flowOn(Dispatchers.Default)
+
+    fun observeLite(targetKey: String): Flow<List<Reading>> =
+        dao.observeByTarget(targetKey)
+            .map { rows -> rows.map { it.toLiteDomain() } }
+            .flowOn(Dispatchers.Default)
 
     fun observeLatest(): Flow<Map<String, Reading>> =
-        dao.observeLatest().map { rows ->
-            rows.associate { it.targetKey to it.toDomain() }
-        }
+        dao.observeLatest()
+            .map { rows -> rows.associate { it.targetKey to it.toLiteDomain() } }
+            .flowOn(Dispatchers.Default)
 
     fun paged(
         targetKey: String,
@@ -48,9 +58,9 @@ class ReadingRepository(
                     ReadingSort.OLDEST -> dao.pagingOldest(targetKey, cutoff)
                 }
             },
-        ).flow.map { data ->
-            data.map { it.toDomain() }
-        }
+        ).flow
+            .map { data -> data.map { it.toDomain() } }
+            .flowOn(Dispatchers.Default)
     }
 
     fun summary(targetKey: String, days: Int): Flow<ReadingTableSummary> {

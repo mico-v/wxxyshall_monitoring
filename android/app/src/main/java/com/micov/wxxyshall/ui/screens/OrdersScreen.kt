@@ -1,6 +1,5 @@
 package com.micov.wxxyshall.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +39,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.domain.OrderRoomOption
@@ -96,17 +101,23 @@ fun OrdersScreen(
                     },
                 )
                 if (state.loading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "正在刷新学校订单" },
+                    )
                 }
             }
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(contentType = "status-filter") {
+            item(key = "status-filter", contentType = "status-filter") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = state.status == 1,
@@ -120,7 +131,7 @@ fun OrdersScreen(
                     )
                 }
             }
-            item(contentType = "filters") {
+            item(key = "filters", contentType = "filters") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -133,11 +144,13 @@ fun OrdersScreen(
                         )
                         state.loadedAt?.let { loadedAt ->
                             Text(
-                                "缓存于 ${formatDateTime(loadedAt / 1_000)}",
+                                text = "缓存于 ${formatDateTime(loadedAt / 1_000)}",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -158,20 +171,24 @@ fun OrdersScreen(
                 }
             }
             state.error?.let { error ->
-                item(contentType = "error") {
+                item(key = "error", contentType = "error") {
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                         ),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                error,
-                                modifier = Modifier.weight(1f),
+                                text = error,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             TextButton(onClick = viewModel::refreshOrders) {
@@ -183,20 +200,25 @@ fun OrdersScreen(
             }
             when {
                 state.loading && state.orders.isEmpty() -> {
-                    item(contentType = "loading-copy") {
+                    item(key = "loading-copy", contentType = "loading-copy") {
                         Text(
-                            "正在获取学校订单…",
+                            text = "正在获取学校订单…",
                             modifier = Modifier.padding(vertical = 24.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 !state.loading && state.error == null && state.orders.isEmpty() -> {
-                    item(contentType = "empty") { EmptyBlock("暂无订单") }
+                    item(key = "empty", contentType = "empty") {
+                        EmptyBlock("暂无订单")
+                    }
                 }
                 !state.loading && filteredOrders.isEmpty() && state.orders.isNotEmpty() -> {
-                    item(contentType = "filtered-empty") {
-                        EmptyBlock("当前筛选范围暂无订单")
+                    item(key = "filtered-empty", contentType = "filtered-empty") {
+                        EmptyBlock(
+                            text = "当前筛选范围暂无订单",
+                            supportingText = "可切换时间范围或选择“全部宿舍”查看",
+                        )
                     }
                 }
                 else -> {
@@ -222,7 +244,13 @@ private fun RoomFilter(
             selected = selectedKey != null,
             onClick = { expanded = true },
             enabled = options.isNotEmpty(),
-            label = { Text(selected?.label ?: "全部宿舍") },
+            label = {
+                Text(
+                    text = selected?.label ?: "全部宿舍",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             trailingIcon = {
                 Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
             },
@@ -255,21 +283,28 @@ private fun RoomFilter(
 @Composable
 private fun OrderCard(order: RechargeOrder, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "¥${formatAmount(order.actualAmount ?: order.tranAmount)}",
+                    text = "¥${formatAmount(order.actualAmount ?: order.tranAmount)}",
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    orderStatusLabel(order.status),
+                    text = orderStatusLabel(order.status),
                     color = if (order.status == 0) {
                         MaterialTheme.colorScheme.tertiary
                     } else {
@@ -279,10 +314,12 @@ private fun OrderCard(order: RechargeOrder, onClick: () -> Unit) {
                 )
             }
             Text(
-                orderRoomOption(order)?.label
+                text = orderRoomOption(order)?.label
                     ?: order.abstracts.ifBlank { "宿舍购电" },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 10.dp),
@@ -293,12 +330,12 @@ private fun OrderCard(order: RechargeOrder, onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    order.successDate.ifBlank { order.commitDate },
+                    text = order.successDate.ifBlank { order.commitDate },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    orderTail(order.orderId),
+                    text = orderTail(order.orderId),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )

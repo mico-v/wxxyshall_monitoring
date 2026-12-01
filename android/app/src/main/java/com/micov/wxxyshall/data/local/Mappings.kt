@@ -56,8 +56,18 @@ fun ReadingEntity.toDomain(): Reading {
         raw = raw,
         epoch = epoch,
         id = id,
+        storedTotalUsage = totalUsage,
     )
 }
+
+fun ReadingEntity.toLiteDomain(): Reading = Reading(
+    surplusCharge = surplusCharge,
+    show = emptyMap(),
+    raw = emptyMap(),
+    epoch = epoch,
+    id = id,
+    storedTotalUsage = totalUsage,
+)
 
 fun PendingPaymentEntity.toDomain(): PendingPayment = PendingPayment(
     orderId = orderId,

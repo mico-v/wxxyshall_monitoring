@@ -11,17 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -36,7 +32,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +44,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -143,22 +145,30 @@ fun ReadingTableScreen(
                     onBack = onBack,
                     actions = {
                         IconButton(onClick = ::export, enabled = !exporting) {
-                            Icon(Icons.Outlined.Share, contentDescription = "导出 CSV")
+                            Icon(Icons.Outlined.Share, contentDescription = "导出 CSV 数据表")
                         }
                     },
                 )
                 if (exporting || readings.loadState.refresh is LoadState.Loading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = if (exporting) "正在导出 CSV" else "正在加载历史数据"
+                            },
+                    )
                 }
             }
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             state = listState,
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
-            item(contentType = "header") {
+            item(key = "table-meta", contentType = "header") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -166,19 +176,28 @@ fun ReadingTableScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {},
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(target.label, style = MaterialTheme.typography.titleLarge)
                             Text(
-                                "${target.campus} / ${target.building} / ${target.room}",
+                                text = target.label,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${target.campus} / ${target.building} / ${target.room}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Text(
-                            "已加载 ${readings.itemCount} / ${summary.sampleCount}",
+                            text = "已加载 ${readings.itemCount} / ${summary.sampleCount}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -199,30 +218,35 @@ fun ReadingTableScreen(
                 }
             }
 
-            stickyHeader {
+            stickyHeader(key = "table-header", contentType = "sticky-header") {
                 TableHeader()
             }
 
             when {
                 readings.loadState.refresh is LoadState.Loading && readings.itemCount == 0 -> {
-                    item(contentType = "loading") {
+                    item(key = "loading", contentType = "loading") {
                         Text(
-                            "正在加载历史数据…",
-                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            text = "正在加载历史数据…",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 readings.loadState.refresh is LoadState.Error -> {
-                    item(contentType = "error") {
+                    item(key = "error", contentType = "error") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                (readings.loadState.refresh as LoadState.Error).error.message
+                                text = (readings.loadState.refresh as LoadState.Error).error.message
                                     ?: "数据加载失败",
                                 color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                             TextButton(onClick = { readings.retry() }) {
                                 Text("重试")
@@ -231,7 +255,7 @@ fun ReadingTableScreen(
                     }
                 }
                 readings.itemCount == 0 -> {
-                    item(contentType = "empty") {
+                    item(key = "empty", contentType = "empty") {
                         EmptyBlock("当前范围内暂无读数")
                     }
                 }
@@ -264,14 +288,17 @@ fun ReadingTableScreen(
             }
 
             if (readings.loadState.append is LoadState.Loading) {
-                item(contentType = "append-loading") {
+                item(key = "append-loading", contentType = "append-loading") {
                     LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = 20.dp,
-                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 12.dp,
+                                bottom = 20.dp,
+                            )
+                            .semantics { contentDescription = "正在加载更多历史数据" },
                     )
                 }
             }
@@ -287,7 +314,9 @@ private fun RangeFilters(
     onSort: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DAY_FILTERS.forEach { (value, label) ->
@@ -316,7 +345,9 @@ private fun SummaryBand(summary: ReadingTableSummary) {
         shape = MaterialTheme.shapes.small,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             SummaryMetric("记录数", summary.sampleCount.toString(), Modifier.weight(1f))
@@ -342,29 +373,40 @@ private fun SummaryBand(summary: ReadingTableSummary) {
 @Composable
 private fun SummaryMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.padding(horizontal = 8.dp),
+        modifier = modifier
+            .padding(horizontal = 6.dp)
+            .semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            label,
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
-            value,
+            text = value,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
 private fun TableHeader() {
-    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        modifier = Modifier.semantics { heading() },
+    ) {
         Column {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 HeaderCell("时间", 1.45f)
@@ -384,12 +426,13 @@ private fun RowScope.HeaderCell(
     textAlign: TextAlign = TextAlign.Start,
 ) {
     Text(
-        text,
+        text = text,
         modifier = Modifier.weight(weight),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = textAlign,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -407,9 +450,13 @@ private fun TableReadingRow(
     } else {
         null
     }
+    val deltaText = delta?.let {
+        val prefix = if (it > 0) "+" else ""
+        "$prefix${String.format(Locale.US, "%.2f", it)}"
+    } ?: "—"
     val deltaColor = when {
         delta == null || kotlin.math.abs(delta) < 0.005 -> MaterialTheme.colorScheme.onSurfaceVariant
-        delta > 0 -> Color(0xFF16835B)
+        delta > 0 -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.error
     }
     val background = if (index % 2 == 0) {
@@ -417,29 +464,37 @@ private fun TableReadingRow(
     } else {
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
     }
+    val rowDescription = buildString {
+        append("时间 ${formatFullDateTime(reading.epoch)}，")
+        append("余额 ${formatBalance(reading.surplusCharge)} 千瓦时，")
+        append("总用电 ${formatBalance(reading.totalUsage)} 千瓦时，")
+        append("较上次变化 $deltaText")
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(background)
-            .clickable(onClick = onClick)
             .animateContentSize(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    onClickLabel = if (expanded) "收起详情" else "展开详情",
+                    onClick = onClick,
+                )
+                .semantics(mergeDescendants = true) {
+                    stateDescription = if (expanded) "已展开" else "已收起"
+                    contentDescription = rowDescription
+                }
+                .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BodyCell(shortTime(reading.epoch), 1.45f)
             BodyCell(formatBalance(reading.surplusCharge), 0.85f, TextAlign.End)
             BodyCell(formatBalance(reading.totalUsage), 0.85f, TextAlign.End)
-            BodyCell(
-                delta?.let {
-                    val prefix = if (it > 0) "+" else ""
-                    "$prefix${String.format(Locale.US, "%.2f", it)}"
-                } ?: "—",
-                0.85f,
-                TextAlign.End,
-                deltaColor,
-            )
+            BodyCell(deltaText, 0.85f, TextAlign.End, deltaColor)
         }
         if (expanded) {
             ExpandedReadingDetails(reading, onCopy)
@@ -456,12 +511,13 @@ private fun RowScope.BodyCell(
     color: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Text(
-        text,
+        text = text,
         modifier = Modifier.weight(weight),
         style = MaterialTheme.typography.bodyMedium,
         color = color,
         textAlign = textAlign,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -475,21 +531,23 @@ private fun ExpandedReadingDetails(reading: Reading, onCopy: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            formatFullDateTime(reading.epoch),
+            text = formatFullDateTime(reading.epoch),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
         )
         reading.show.forEach { (label, value) ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    label,
+                    text = label,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(value, style = MaterialTheme.typography.bodySmall)
+                Text(text = value, style = MaterialTheme.typography.bodySmall)
             }
         }
         Row(

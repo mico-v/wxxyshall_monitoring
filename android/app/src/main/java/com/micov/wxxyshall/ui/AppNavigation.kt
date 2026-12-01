@@ -5,18 +5,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -33,8 +36,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -44,15 +51,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
-import androidx.fragment.app.FragmentActivity
 import com.micov.wxxyshall.MainActivity
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
 import com.micov.wxxyshall.ui.screens.DashboardScreen
 import com.micov.wxxyshall.ui.screens.LoginScreen
 import com.micov.wxxyshall.ui.screens.OrderDetailScreen
 import com.micov.wxxyshall.ui.screens.OrdersScreen
-import com.micov.wxxyshall.ui.screens.RechargeScreen
 import com.micov.wxxyshall.ui.screens.ReadingTableScreen
+import com.micov.wxxyshall.ui.screens.RechargeScreen
 import com.micov.wxxyshall.ui.screens.RoomDetailScreen
 import com.micov.wxxyshall.ui.screens.SettingsScreen
 
@@ -86,6 +92,34 @@ private object Routes {
         "order?orderId=${android.net.Uri.encode(orderId)}"
 }
 
+private data class BottomDestination(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+)
+
+private val BOTTOM_DESTINATIONS = listOf(
+    BottomDestination(
+        route = Routes.DASHBOARD,
+        label = "总览",
+        icon = Icons.Outlined.Home,
+        selectedIcon = Icons.Filled.Home,
+    ),
+    BottomDestination(
+        route = Routes.ORDERS,
+        label = "订单",
+        icon = Icons.AutoMirrored.Outlined.List,
+        selectedIcon = Icons.AutoMirrored.Filled.List,
+    ),
+    BottomDestination(
+        route = Routes.SETTINGS,
+        label = "设置",
+        icon = Icons.Outlined.Settings,
+        selectedIcon = Icons.Filled.Settings,
+    ),
+)
+
 @Composable
 fun WxxyshallRoot(activity: MainActivity) {
     val viewModel: AppViewModel = viewModel()
@@ -118,9 +152,15 @@ fun WxxyshallRoot(activity: MainActivity) {
     }
 
     if (!ready) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { contentDescription = "正在恢复登录状态" },
+        ) {
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter),
             )
         }
         return
@@ -151,7 +191,6 @@ private fun MainNavigation(
     val route = backStack?.destination?.route
     val showBottomBar = route == Routes.DASHBOARD || route == Routes.ORDERS || route == Routes.SETTINGS
     val biometric = remember(activity) { BiometricAuth(activity) }
-    val targets by viewModel.targets.collectAsStateWithLifecycle()
 
     LaunchedEffect(warmDeepLink) {
         val uri = warmDeepLink ?: return@LaunchedEffect
@@ -174,31 +213,27 @@ private fun MainNavigation(
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
-                    listOf(
-                        Triple(Routes.DASHBOARD, "总览", Icons.Outlined.Home),
-                        Triple(Routes.ORDERS, "订单", Icons.AutoMirrored.Outlined.List),
-                        Triple(Routes.SETTINGS, "设置", Icons.Outlined.Settings),
-                    ).forEach { (destination, label, icon) ->
+                    BOTTOM_DESTINATIONS.forEach { destination ->
+                        val selected = route == destination.route
                         NavigationBarItem(
-                            selected = route == destination,
+                            selected = selected,
                             onClick = {
-                                if (route == destination) return@NavigationBarItem
-                                if (destination == Routes.DASHBOARD) {
-                                    navController.popBackStack(
-                                        route = Routes.DASHBOARD,
-                                        inclusive = false,
-                                    )
-                                } else {
-                                    navController.navigate(destination) {
-                                        popUpTo(Routes.DASHBOARD) {
-                                            saveState = false
-                                        }
-                                        launchSingleTop = true
+                                if (selected) return@NavigationBarItem
+                                navController.navigate(destination.route) {
+                                    popUpTo(Routes.DASHBOARD) {
+                                        saveState = true
                                     }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
                             },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) destination.selectedIcon else destination.icon,
+                                    contentDescription = null,
+                                )
+                            },
+                            label = { Text(destination.label) },
                         )
                     }
                 }
@@ -245,11 +280,14 @@ private fun MainNavigation(
                     },
                 ),
             ) { entry ->
+                val targets by viewModel.targets.collectAsStateWithLifecycle()
                 val campus = entry.arguments?.getString("campus").orEmpty()
                 val building = entry.arguments?.getString("building").orEmpty()
                 val room = entry.arguments?.getString("room").orEmpty()
-                val target = targets.firstOrNull {
-                    it.campus == campus && it.building == building && it.room == room
+                val target = remember(targets, campus, building, room) {
+                    targets.firstOrNull {
+                        it.campus == campus && it.building == building && it.room == room
+                    }
                 }
                 RoomDetailScreen(
                     viewModel = viewModel,
@@ -274,10 +312,12 @@ private fun MainNavigation(
                     navArgument("key") { type = NavType.StringType; defaultValue = "" },
                 ),
             ) { entry ->
+                val targets by viewModel.targets.collectAsStateWithLifecycle()
                 val key = entry.arguments?.getString("key").orEmpty()
+                val target = remember(targets, key) { targets.firstOrNull { it.key == key } }
                 ReadingTableScreen(
                     viewModel = viewModel,
-                    target = targets.firstOrNull { it.key == key },
+                    target = target,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -287,8 +327,9 @@ private fun MainNavigation(
                     navArgument("key") { type = NavType.StringType; defaultValue = "" },
                 ),
             ) { entry ->
+                val targets by viewModel.targets.collectAsStateWithLifecycle()
                 val key = entry.arguments?.getString("key").orEmpty()
-                val existing = targets.firstOrNull { it.key == key }
+                val existing = remember(targets, key) { targets.firstOrNull { it.key == key } }
                 AddRoomScreen(
                     viewModel = viewModel,
                     existing = existing,
@@ -304,11 +345,14 @@ private fun MainNavigation(
                     navArgument("room") { type = NavType.StringType; defaultValue = "" },
                 ),
             ) { entry ->
+                val targets by viewModel.targets.collectAsStateWithLifecycle()
                 val campus = entry.arguments?.getString("campus").orEmpty()
                 val building = entry.arguments?.getString("building").orEmpty()
                 val room = entry.arguments?.getString("room").orEmpty()
-                val target = targets.firstOrNull {
-                    it.campus == campus && it.building == building && it.room == room
+                val target = remember(targets, campus, building, room) {
+                    targets.firstOrNull {
+                        it.campus == campus && it.building == building && it.room == room
+                    }
                 }
                 RechargeScreen(
                     viewModel = viewModel,

@@ -225,22 +225,24 @@
 
 ### 生产签名 Key
 
-状态：未生成
+状态：已在开发机生成，待离线备份并配置 GitHub Secrets
 
-当前没有生成可正式发布使用的 Android 签名 key。
+当前生产签名 key 位于仓库外：
 
-签名 key 属于应用身份，后续所有升级 APK 必须继续使用同一份 key。它不应由代码仓库或 CI 临时生成，也不应提交到 Git。
-
-正式签名需要用户自行生成并妥善离线备份：
-
-```bash
-keytool -genkeypair -v \
-  -keystore wxxyshall-release.jks \
-  -alias wxxyshall \
-  -keyalg RSA \
-  -keysize 4096 \
-  -validity 10000
+```text
+~/.android/wxxyshall-release.jks
 ```
+
+签名参数：
+
+```text
+alias: wxxyshall
+key algorithm: RSA 4096
+validity: 10000 days
+certificate SHA-256: 08:F8:80:B5:AD:3B:70:3D:BC:86:0F:59:84:2A:19:3D:71:F7:90:74:63:27:61:26:4B:5A:B2:CC:22:38:1B:26
+```
+
+签名 key 属于应用身份，后续所有升级 APK 必须继续使用同一份 key。它不应提交到 Git，也不应在 CI 中临时生成。
 
 GitHub Release 使用以下 Secrets：
 
@@ -248,6 +250,13 @@ GitHub Release 使用以下 Secrets：
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
+
+仓库外还保存了仅本机使用的环境变量文件和 Base64 文件：
+
+```text
+~/.android/wxxyshall-release.properties
+~/.android/wxxyshall-release.jks.b64
+```
 
 ### 临时测试 Key
 
@@ -265,7 +274,6 @@ GitHub Release 使用以下 Secrets：
 - 只在 `/tmp`，未提交到仓库。
 - 环境重启后该临时文件已被清理。
 - 仅用于确认 Gradle 签名配置和 APK 校验流程可用。
-- 当前最新 Release 构建为未签名包。
 
 Debug APK 使用 Android 默认调试证书，也只能用于本地安装测试。
 
@@ -275,11 +283,11 @@ Debug APK 使用 Android 默认调试证书，也只能用于本地安装测试�
 
 ```text
 android/app/build/outputs/apk/debug/app-debug.apk
-android/app/build/outputs/apk/release/app-release-unsigned.apk
+android/app/build/outputs/apk/release/app-release.apk
 android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 ```
 
-当前 Release APK 未签名。临时测试证书曾用于验证签名链路，但不能作为正式发布包。
+开发机已使用生产签名 key 构建 Release APK。GitHub Secrets 配置完成前，CI tag 发布仍会拒绝生成未签名包。
 
 当前文件大小：
 
@@ -293,7 +301,7 @@ Release APK: 约 2.47 MB
 1. 学校接口在晚间出现 504，真实接口验收暂时停止。
 2. Android App 尚未提交最终真实扣款；不能宣称 Android 端支付端到端完全验收。
 3. 学校支付和电表到账存在异步延迟，支付返回成功不等于余额立即变化。
-4. 生产签名 key 尚未生成，因此尚未具备正式发布条件。
+4. 生产签名 key 尚未离线备份，GitHub Secrets 尚未配置，因此 CI 暂不能发布正式 APK。
 5. 学校同一账号只允许一个设备会话，Android 登录会使其他设备或服务器 token 失效。
 6. WorkManager 是最短 15 分钟的后台调度，不是精确定时；Doze、厂商省电和强制停止会延迟任务。
 7. 运行 `connectedDebugAndroidTest` 会重装目标 App 并清理其数据，测试后需要重新登录。
@@ -302,7 +310,7 @@ Release APK: 约 2.47 MB
 
 1. 验证一次新增宿舍保存，并在下一个自然 15 分钟周期确认自动采集。
 2. 用户明确授权后，使用最低金额完成一次 Android 端真实充值，验证订单状态异步更新和余额同步。
-3. 用户生成并离线备份正式 Android 签名 key，再配置 GitHub Secrets。
+3. 离线备份正式 Android 签名 key，再配置 GitHub Secrets。
 4. 使用正式签名 key 构建 Release APK，在全新设备完成安装、登录、通知、后台采集和升级覆盖测试。
 5. 验收通过后再确定 Git tag 和 GitHub Release。
 

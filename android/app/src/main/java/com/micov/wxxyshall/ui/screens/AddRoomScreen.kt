@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,10 +16,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -28,8 +30,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.micov.wxxyshall.domain.NotificationMode
@@ -39,6 +47,8 @@ import com.micov.wxxyshall.domain.TargetDraft
 import com.micov.wxxyshall.ui.AppViewModel
 import com.micov.wxxyshall.ui.components.PageTopBar
 import kotlinx.coroutines.launch
+
+private val NOTIFY_TIME_REGEX = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,29 +62,50 @@ fun AddRoomScreen(
     var campuses by remember { mutableStateOf(emptyList<Option>()) }
     var buildings by remember { mutableStateOf(emptyList<Option>()) }
     var rooms by remember { mutableStateOf(emptyList<Option>()) }
-    var campus by remember { mutableStateOf(existing?.campus.orEmpty()) }
-    var building by remember { mutableStateOf(existing?.building.orEmpty()) }
-    var room by remember { mutableStateOf(existing?.room.orEmpty()) }
-    var label by remember { mutableStateOf(existing?.label.orEmpty()) }
-    var interval by remember { mutableStateOf((existing?.pollIntervalMinutes ?: 60).toString()) }
-    var notifyMode by remember { mutableStateOf(existing?.notifyMode ?: NotificationMode.ALERT) }
-    var notifyTime by remember { mutableStateOf(existing?.notifyTime ?: "08:00") }
-    var threshold by remember { mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString()) }
+    var campus by rememberSaveable(existing?.key) { mutableStateOf(existing?.campus.orEmpty()) }
+    var building by rememberSaveable(existing?.key) { mutableStateOf(existing?.building.orEmpty()) }
+    var room by rememberSaveable(existing?.key) { mutableStateOf(existing?.room.orEmpty()) }
+    var label by rememberSaveable(existing?.key) { mutableStateOf(existing?.label.orEmpty()) }
+    var interval by rememberSaveable(existing?.key) {
+        mutableStateOf((existing?.pollIntervalMinutes ?: 60).toString())
+    }
+    var notifyMode by rememberSaveable(existing?.key) {
+        mutableStateOf(existing?.notifyMode ?: NotificationMode.ALERT)
+    }
+    var notifyTime by rememberSaveable(existing?.key) {
+        mutableStateOf(existing?.notifyTime ?: "08:00")
+    }
+    var threshold by rememberSaveable(existing?.key) {
+        mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString())
+    }
     var loadingOptions by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
-    LaunchedEffect(existing?.key) {
+    val intervalValue = interval.toIntOrNull()
+    val intervalInvalid = interval.isNotBlank() &&
+        (intervalValue == null || intervalValue !in 15..10_080)
+    val thresholdValue = threshold.toDoubleOrNull()
+    val thresholdInvalid = threshold.isNotBlank() &&
+        (thresholdValue == null || !thresholdValue.isFinite() || thresholdValue < 0.0)
+    val notifyTimeInvalid = notifyMode == NotificationMode.DAILY &&
+        notifyTime.isNotBlank() &&
+        !NOTIFY_TIME_REGEX.matches(notifyTime)
+
+    suspend fun loadInitialOptions() {
         loadingOptions = true
+        error = ""
         try {
             viewModel.loadCampuses()
                 .onSuccess { campuses = it }
                 .onFailure { error = it.message ?: "校区加载失败" }
-            if (existing != null) {
-                viewModel.loadBuildings(existing.campus)
+            if (campus.isNotBlank()) {
+                viewModel.loadBuildings(campus)
                     .onSuccess { buildings = it }
                     .onFailure { error = it.message ?: "楼栋加载失败" }
-                viewModel.loadRooms(existing.campus, existing.building)
+            }
+            if (campus.isNotBlank() && building.isNotBlank()) {
+                viewModel.loadRooms(campus, building)
                     .onSuccess { rooms = it }
                     .onFailure { error = it.message ?: "房间加载失败" }
             }
@@ -83,27 +114,40 @@ fun AddRoomScreen(
         }
     }
 
+    LaunchedEffect(existing?.key) {
+        loadInitialOptions()
+    }
+
     Scaffold(
         topBar = {
             Column {
                 PageTopBar(if (existing == null) "添加宿舍" else "编辑宿舍", onBack)
                 if (loadingOptions || saving) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = if (saving) "正在保存宿舍配置" else "正在加载宿舍选项"
+                            },
+                    )
                 }
             }
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(key = "campus") {
                 SelectionField(
                     label = "校区",
                     value = optionName(campuses, campus),
                     options = campuses,
-                    enabled = !loadingOptions,
+                    enabled = !loadingOptions && !saving,
                     onSelected = { option ->
                         if (option.value != campus) {
                             campus = option.value
@@ -126,12 +170,12 @@ fun AddRoomScreen(
                     },
                 )
             }
-            item {
+            item(key = "building") {
                 SelectionField(
                     label = "楼栋",
                     value = optionName(buildings, building),
                     options = buildings,
-                    enabled = campus.isNotBlank() && !loadingOptions,
+                    enabled = campus.isNotBlank() && !loadingOptions && !saving,
                     onSelected = { option ->
                         if (option.value != building) {
                             building = option.value
@@ -152,97 +196,151 @@ fun AddRoomScreen(
                     },
                 )
             }
-            item {
+            item(key = "room") {
                 SelectionField(
                     label = "房间",
                     value = optionName(rooms, room),
                     options = rooms,
-                    enabled = building.isNotBlank() && !loadingOptions,
+                    enabled = building.isNotBlank() && !loadingOptions && !saving,
                     onSelected = { room = it.value },
                 )
             }
-            item {
+            if (!loadingOptions && campuses.isEmpty()) {
+                item(key = "retry-options") {
+                    OutlinedButton(
+                        onClick = { scope.launch { loadInitialOptions() } },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("重新加载校区与宿舍列表")
+                    }
+                }
+            }
+            item(key = "label") {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
                     label = { Text("显示名称") },
                     placeholder = { Text("例如：3 号楼 502") },
+                    enabled = !saving,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            item {
+            item(key = "interval") {
                 OutlinedTextField(
                     value = interval,
                     onValueChange = { interval = it.filter(Char::isDigit) },
                     label = { Text("采集周期（分钟）") },
-                    supportingText = { Text("Android 后台最短为 15 分钟") },
+                    isError = intervalInvalid,
+                    enabled = !saving,
+                    supportingText = {
+                        Text(
+                            if (intervalInvalid) {
+                                "请输入 15 到 10080 之间的分钟数"
+                            } else {
+                                "Android 后台最短为 15 分钟"
+                            },
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            item {
-                Text("通知方式", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NotificationMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = notifyMode == mode,
-                            onClick = { notifyMode = mode },
-                            label = {
-                                Text(
-                                    when (mode) {
-                                        NotificationMode.ALERT -> "低余额"
-                                        NotificationMode.DAILY -> "每日"
-                                        NotificationMode.NONE -> "关闭"
-                                    },
-                                )
-                            },
-                        )
+            item(key = "notify-mode") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "通知方式",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NotificationMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = notifyMode == mode,
+                                onClick = { notifyMode = mode },
+                                enabled = !saving,
+                                label = {
+                                    Text(
+                                        when (mode) {
+                                            NotificationMode.ALERT -> "低余额"
+                                            NotificationMode.DAILY -> "每日"
+                                            NotificationMode.NONE -> "关闭"
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
-            item {
+            item(key = "threshold") {
                 OutlinedTextField(
                     value = threshold,
                     onValueChange = { threshold = it.replace(',', '.') },
                     label = { Text("低余额阈值（kWh）") },
+                    isError = thresholdInvalid,
+                    enabled = !saving,
+                    supportingText = if (thresholdInvalid) {
+                        { Text("请输入大于或等于 0 的数字") }
+                    } else {
+                        null
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (notifyMode == NotificationMode.DAILY) {
-                item {
+                item(key = "notify-time") {
                     OutlinedTextField(
                         value = notifyTime,
                         onValueChange = { notifyTime = it },
                         label = { Text("每日通知时间（HH:MM）") },
+                        placeholder = { Text("例如：08:00") },
+                        isError = notifyTimeInvalid,
+                        enabled = !saving,
+                        supportingText = if (notifyTimeInvalid) {
+                            { Text("请输入有效的 24 小时制时间，例如 08:00 或 21:30") }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
             if (error.isNotBlank()) {
-                item { Text(error, color = MaterialTheme.colorScheme.error) }
+                item(key = "error") {
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
             }
-            item {
+            item(key = "save") {
+                val formValid = campus.isNotBlank() &&
+                    building.isNotBlank() &&
+                    room.isNotBlank() &&
+                    !intervalInvalid &&
+                    intervalValue != null &&
+                    !thresholdInvalid &&
+                    thresholdValue != null &&
+                    !notifyTimeInvalid &&
+                    (notifyMode != NotificationMode.DAILY || NOTIFY_TIME_REGEX.matches(notifyTime))
                 Button(
-                    enabled = !loadingOptions &&
-                        !saving &&
-                        campus.isNotBlank() &&
-                        building.isNotBlank() &&
-                        room.isNotBlank(),
+                    enabled = !loadingOptions && !saving && formValid,
                     onClick = {
                         val draft = TargetDraft(
                             campus = campus,
                             building = building,
                             room = room,
                             label = label,
-                            pollIntervalMinutes = interval.toIntOrNull() ?: 0,
+                            pollIntervalMinutes = intervalValue ?: 0,
                             notifyMode = notifyMode,
                             notifyTime = notifyTime,
-                            lowBalanceThreshold = threshold.toDoubleOrNull() ?: -1.0,
+                            lowBalanceThreshold = thresholdValue ?: -1.0,
                         )
                         scope.launch {
                             saving = true
@@ -256,7 +354,9 @@ fun AddRoomScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
                 ) {
                     Text(if (saving) "保存中…" else "保存配置")
                 }
@@ -286,7 +386,7 @@ private fun SelectionField(
             enabled = enabled,
             label = { Text(label) },
             trailingIcon = {
-                androidx.compose.material3.Icon(
+                Icon(
                     Icons.Outlined.ArrowDropDown,
                     contentDescription = null,
                 )

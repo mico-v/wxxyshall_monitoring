@@ -31,6 +31,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.domain.RechargeOrder
@@ -78,51 +83,71 @@ fun OrderDetailScreen(
                     },
                 )
                 if (cancelBusy) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "正在取消待支付订单" },
+                    )
                 }
             }
         },
     ) { padding ->
         if (order == null) {
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
                 EmptyBlock("订单缓存已失效，请返回列表刷新")
             }
             return@Scaffold
         }
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(key = "summary") {
+                val containerColor = if (order.status == 0) {
+                    MaterialTheme.colorScheme.tertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
+                val contentColor = if (order.status == 0) {
+                    MaterialTheme.colorScheme.onTertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                }
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (order.status == 0) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
+                        containerColor = containerColor,
+                        contentColor = contentColor,
                     ),
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(orderStatusLabel(order.status), style = MaterialTheme.typography.labelLarge)
                         Text(
-                            "¥${formatAmount(order.actualAmount ?: order.tranAmount)}",
+                            text = "¥${formatAmount(order.actualAmount ?: order.tranAmount)}",
                             style = MaterialTheme.typography.headlineMedium,
                         )
                         Text(
-                            orderRoomOption(order)?.label
+                            text = orderRoomOption(order)?.label
                                 ?: order.abstracts.ifBlank { "宿舍购电" },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = contentColor.copy(alpha = 0.85f),
                         )
                     }
                 }
             }
             if (order.status == 0) {
-                item {
+                item(key = "cancel-action") {
                     Button(
                         onClick = {
                             cancelError = ""
@@ -134,14 +159,14 @@ fun OrderDetailScreen(
                     }
                 }
             }
-            item {
+            item(key = "time-section") {
                 DetailCard("时间") {
                     KeyValueRow("提交时间", order.commitDate.ifBlank { "—" })
                     KeyValueRow("成功时间", order.successDate.ifBlank { "—" })
                     KeyValueRow("支付截止", order.payExpireDate.ifBlank { "—" })
                 }
             }
-            item {
+            item(key = "order-section") {
                 DetailCard("订单") {
                     KeyValueRow("订单号", order.orderId.ifBlank { "—" })
                     KeyValueRow("订单尾号", orderTail(order.orderId))
@@ -156,7 +181,7 @@ fun OrderDetailScreen(
                 }
             }
             order.room?.let { room ->
-                item {
+                item(key = "room-section") {
                     DetailCard("宿舍") {
                         KeyValueRow("校区", room.campus.ifBlank { "—" })
                         KeyValueRow("楼栋", room.building.ifBlank { "—" })
@@ -173,9 +198,9 @@ fun OrderDetailScreen(
                     }
                 }
             }
-            item {
+            item(key = "footnote") {
                 Text(
-                    "订单状态与金额以学校接口返回为准。",
+                    text = "订单状态与金额以学校接口返回为准。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -190,7 +215,11 @@ fun OrderDetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("取消前会再次向学校确认订单仍未支付。该操作不会提交扣款。")
                     if (cancelError.isNotBlank()) {
-                        Text(cancelError, color = MaterialTheme.colorScheme.error)
+                        Text(
+                            text = cancelError,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
                     }
                     if (cancelBusy) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -241,10 +270,16 @@ private fun DetailCard(title: String, content: @Composable ColumnScope.() -> Uni
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             content()
         }

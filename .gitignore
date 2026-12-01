@@ -32,10 +32,12 @@ frontend/.vite/
 # Android
 android/.gradle/
 android/.idea/
+android/.kotlin/
 android/local.properties
 android/**/build/
-android/*.jks
-android/*.keystore
+**/*.jks
+**/*.keystore
+**/*.p12
 android/keystore.properties
 
 # 编辑器

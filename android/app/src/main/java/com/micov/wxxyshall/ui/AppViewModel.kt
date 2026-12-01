@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import com.micov.wxxyshall.WxxyshallApp
 import com.micov.wxxyshall.domain.Option
 import com.micov.wxxyshall.domain.PendingPayment
@@ -89,12 +90,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun login(username: String, password: String) {
         if (_loginBusy.value) return
+        val trimmedUsername = username.trim()
         viewModelScope.launch {
             _loginBusy.value = true
             _message.value = null
             try {
                 val next = withContext(Dispatchers.IO) {
-                    container.loginClient.login(username, password)
+                    container.loginClient.login(trimmedUsername, password)
                 }
                 container.sessionStore.save(next)
                 container.clearChargeSessions()
@@ -130,14 +132,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun readings(targetKey: String): Flow<List<Reading>> =
-        container.readingRepository.observe(targetKey)
+        container.readingRepository.observeLite(targetKey)
 
     fun pagedReadings(
         targetKey: String,
         days: Int,
         sort: ReadingSort,
     ): Flow<PagingData<Reading>> =
-        container.readingRepository.paged(targetKey, days, sort)
+        container.readingRepository.paged(targetKey, days, sort).cachedIn(viewModelScope)
 
     fun readingSummary(targetKey: String, days: Int): Flow<ReadingTableSummary> =
         container.readingRepository.summary(targetKey, days)
@@ -326,8 +328,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         require(draft.lowBalanceThreshold.isFinite() && draft.lowBalanceThreshold >= 0) {
             "低余额阈值必须是非负数"
         }
-        require(Regex("\\d{2}:\\d{2}").matches(draft.notifyTime)) {
-            "每日通知时间必须是 HH:MM"
+        require(Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(draft.notifyTime)) {
+            "每日通知时间必须是有效的 24 小时制时间（HH:MM）"
         }
     }
 

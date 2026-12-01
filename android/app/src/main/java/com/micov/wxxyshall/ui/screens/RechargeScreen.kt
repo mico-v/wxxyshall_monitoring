@@ -4,9 +4,13 @@ import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,17 +31,25 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,6 +67,8 @@ import com.micov.wxxyshall.ui.components.formatBalance
 import com.micov.wxxyshall.ui.components.orderTail
 import java.util.Locale
 import kotlinx.coroutines.launch
+
+private val QUICK_AMOUNTS = listOf(10, 50, 100)
 
 @Composable
 fun RechargeScreen(
@@ -83,7 +97,7 @@ fun RechargeScreen(
     val activePending = pending?.takeIf {
         it.targetKey == target.key && it.expiresAt > System.currentTimeMillis()
     }
-    var amountText by remember { mutableStateOf("10") }
+    var amountText by rememberSaveable(target.key) { mutableStateOf("10") }
     var authorized by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -125,24 +139,34 @@ fun RechargeScreen(
             Column {
                 PageTopBar("校园卡充值", onBack)
                 if (busy) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "正在处理充值请求" },
+                    )
                 }
             }
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
+            item(key = "room-summary") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {},
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(target.label, style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "${formatBalance(latestMap[target.key]?.surplusCharge)} kWh",
+                            text = "${formatBalance(latestMap[target.key]?.surplusCharge)} kWh",
                             style = MaterialTheme.typography.headlineSmall,
                         )
                     }
@@ -153,21 +177,31 @@ fun RechargeScreen(
                 }
             }
             if (!authorized) {
-                item {
+                item(key = "biometric-gate") {
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         ),
                     ) {
-                        Column(Modifier.padding(16.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Icon(Icons.Outlined.Lock, contentDescription = null)
-                            Text("需要本地身份验证")
+                            Text("需要本地身份验证", style = MaterialTheme.typography.titleMedium)
                             if (authError.isNotBlank()) {
-                                Text(authError, color = MaterialTheme.colorScheme.error)
+                                Text(
+                                    text = authError,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                )
                             }
                             Button(
                                 onClick = { requestAuth {} },
-                                modifier = Modifier.padding(top = 12.dp),
+                                modifier = Modifier.padding(top = 4.dp),
                             ) {
                                 Text("验证")
                             }
@@ -175,15 +209,15 @@ fun RechargeScreen(
                     }
                 }
             } else if (activePending == null) {
-                item {
+                item(key = "amount-entry") {
                     AmountEntry(
                         amountText = amountText,
                         onAmountChange = { amountText = it },
                         busy = busy,
                         onCreate = {
                             val amount = amountText.toDoubleOrNull()
-                            if (amount == null) {
-                                error = "请输入有效金额"
+                            if (amount == null || amount !in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT) {
+                                error = "请输入 ${MIN_RECHARGE_AMOUNT.toInt()} - ${MAX_RECHARGE_AMOUNT.toInt()} 元之间的金额"
                             } else {
                                 scope.launch {
                                     busy = true
@@ -199,7 +233,7 @@ fun RechargeScreen(
             }
 
             activePending?.let { payment ->
-                item {
+                item(key = "pending-order") {
                     PendingOrderCard(payment)
                 }
                 if (prepared == null &&
@@ -207,7 +241,7 @@ fun RechargeScreen(
                     payment.stage != PaymentStage.SUBMITTED &&
                     payment.stage != PaymentStage.UNKNOWN
                 ) {
-                    item {
+                    item(key = "pending-actions") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 enabled = !busy,
@@ -244,7 +278,7 @@ fun RechargeScreen(
                     }
                 }
                 if (payment.stage == PaymentStage.SUBMITTED) {
-                    item {
+                    item(key = "stage-submitted") {
                         StatusCard(
                             "支付请求已提交",
                             "学校订单和电表到账可能延迟，请稍后刷新订单和余额。",
@@ -252,7 +286,7 @@ fun RechargeScreen(
                     }
                 }
                 if (payment.stage == PaymentStage.UNKNOWN) {
-                    item {
+                    item(key = "stage-unknown") {
                         StatusCard(
                             "支付结果待确认",
                             "不要重复提交。请先查询订单记录和宿舍余额。",
@@ -263,99 +297,144 @@ fun RechargeScreen(
             }
 
             prepared?.let { payment ->
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("六位校园卡密码", style = MaterialTheme.typography.titleMedium)
-                        IconButton(
-                            onClick = {
-                                if (indexes.isNotEmpty()) indexes = indexes.dropLast(1)
-                            },
-                            enabled = indexes.isNotEmpty() && !busy,
-                        ) {
-                            Icon(Icons.Outlined.Clear, contentDescription = "退格")
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        repeat(6) { index ->
-                            Text(
-                                if (index < indexes.length) "●" else "○",
-                                style = MaterialTheme.typography.headlineSmall,
-                            )
-                        }
-                    }
-                    val keys = payment.passwordMap?.keys.orEmpty()
-                    keys.chunked(5).forEach { row ->
+                item(key = "payment-keypad") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            row.forEach { digit ->
-                                val position = keys.indexOf(digit)
-                                OutlinedButton(
-                                    onClick = {
-                                        if (indexes.length < 6) {
-                                            indexes += position.toString()
-                                        }
-                                    },
-                                    enabled = indexes.length < 6 && !busy,
-                                    modifier = Modifier.weight(1f),
+                            Text(
+                                text = "六位校园卡密码",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { indexes = "" },
+                                    enabled = indexes.isNotEmpty() && !busy,
                                 ) {
-                                    Text(digit.toString())
+                                    Text("清空")
                                 }
-                            }
-                            repeat(5 - row.size) {
-                                Column(Modifier.weight(1f)) {}
+                                IconButton(
+                                    onClick = {
+                                        if (indexes.isNotEmpty()) indexes = indexes.dropLast(1)
+                                    },
+                                    enabled = indexes.isNotEmpty() && !busy,
+                                ) {
+                                    Icon(Icons.Outlined.Clear, contentDescription = "退格删除一位密码")
+                                }
                             }
                         }
-                    }
-                    Button(
-                        enabled = indexes.length == 6 && !busy,
-                        onClick = {
-                            val submit: () -> Unit = {
-                                scope.launch {
-                                    busy = true
-                                    error = ""
-                                    viewModel.submitPayment(indexes)
-                                        .onSuccess { indexes = "" }
-                                        .onFailure { error = it.message ?: "支付提交失败" }
-                                    busy = false
-                                }
-                                Unit
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clearAndSetSemantics {
+                                    contentDescription = "已输入 ${indexes.length} / 6 位校园卡密码"
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                        ) {
+                            repeat(6) { index ->
+                                Text(
+                                    text = if (index < indexes.length) "●" else "○",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                )
                             }
-                            if (biometricEnabled) requestAuth(submit) else submit()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = null)
-                        Text(
-                            "确认支付 ¥${String.format(Locale.US, "%.2f", payment.amount)}",
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = !busy,
-                        onClick = {
-                            indexes = ""
-                            viewModel.clearPreparedPayment()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("返回待支付订单")
+                        }
+                        val keys = payment.passwordMap?.keys.orEmpty()
+                        keys.chunked(5).forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                row.forEach { digit ->
+                                    val position = keys.indexOf(digit)
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (indexes.length < 6) {
+                                                indexes += position.toString()
+                                            }
+                                        },
+                                        enabled = indexes.length < 6 && !busy,
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .semantics {
+                                                contentDescription = "密码数字 $digit"
+                                            },
+                                    ) {
+                                        Text(
+                                            text = digit.toString(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                    }
+                                }
+                                repeat(5 - row.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Button(
+                            enabled = indexes.length == 6 && !busy,
+                            onClick = {
+                                val submit: () -> Unit = {
+                                    scope.launch {
+                                        busy = true
+                                        error = ""
+                                        viewModel.submitPayment(indexes)
+                                            .onSuccess { indexes = "" }
+                                            .onFailure { error = it.message ?: "支付提交失败" }
+                                        busy = false
+                                    }
+                                    Unit
+                                }
+                                if (biometricEnabled) requestAuth(submit) else submit()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = null)
+                            Text(
+                                text = "确认支付 ¥${String.format(Locale.US, "%.2f", payment.amount)}",
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                indexes = ""
+                                viewModel.clearPreparedPayment()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("返回待支付订单")
+                        }
                     }
                 }
             }
             if (error.isNotBlank()) {
-                item { Text(error, color = MaterialTheme.colorScheme.error) }
+                item(key = "error") {
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
             }
             if (authError.isNotBlank() && authorized) {
-                item { Text(authError, color = MaterialTheme.colorScheme.error) }
+                item(key = "auth-error") {
+                    Text(
+                        text = authError,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
             }
-            item {
+            item(key = "footnote") {
                 Text(
-                    "最终扣款请求不会自动重试。提交后如遇网络异常，请先核对订单和余额。",
+                    text = "最终扣款请求不会自动重试。提交后如遇网络异常，请先核对订单和余额。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -372,10 +451,16 @@ private fun AmountEntry(
     onCreate: () -> Unit,
 ) {
     val amount = amountText.toDoubleOrNull()
+    val invalidAmount = amountText.isNotBlank() &&
+        (amount == null || amount !in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("充值金额", style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = "充值金额",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(10, 50, 100).forEach { value ->
+            QUICK_AMOUNTS.forEach { value ->
                 FilterChip(
                     selected = amount == value.toDouble(),
                     onClick = { onAmountChange(value.toString()) },
@@ -388,10 +473,18 @@ private fun AmountEntry(
             onValueChange = { onAmountChange(it.replace(',', '.')) },
             label = { Text("自定义金额") },
             prefix = { Text("¥") },
+            isError = invalidAmount,
+            enabled = !busy,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             supportingText = {
-                Text("单笔 ${MIN_RECHARGE_AMOUNT.toInt()} - ${MAX_RECHARGE_AMOUNT.toInt()} 元")
+                Text(
+                    if (invalidAmount) {
+                        "请输入 ${MIN_RECHARGE_AMOUNT.toInt()} - ${MAX_RECHARGE_AMOUNT.toInt()} 元之间的有效金额"
+                    } else {
+                        "单笔 ${MIN_RECHARGE_AMOUNT.toInt()} - ${MAX_RECHARGE_AMOUNT.toInt()} 元"
+                    },
+                )
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -402,7 +495,7 @@ private fun AmountEntry(
         ) {
             Icon(Icons.Outlined.ShoppingCart, contentDescription = null)
             Text(
-                if (busy) "正在创建订单…" else "创建待支付订单",
+                text = if (busy) "正在创建订单…" else "创建待支付订单",
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
@@ -413,19 +506,24 @@ private fun AmountEntry(
 private fun PendingOrderCard(payment: PendingPayment) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.semantics(mergeDescendants = true) {},
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
             Text("待支付订单", style = MaterialTheme.typography.titleMedium)
             Text(
-                "¥${String.format(Locale.US, "%.2f", payment.amount)}",
+                text = "¥${String.format(Locale.US, "%.2f", payment.amount)}",
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
-                "${payment.method.name} / ${payment.method.code}",
+                text = "${payment.method.name} / ${payment.method.code}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                orderTail(payment.orderId),
+                text = orderTail(payment.orderId),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -435,16 +533,30 @@ private fun PendingOrderCard(payment: PendingPayment) {
 
 @Composable
 private fun StatusCard(title: String, detail: String, error: Boolean = false) {
+    val containerColor = if (error) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val contentColor = if (error) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = if (error) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.primaryContainer
-            },
+            containerColor = containerColor,
+            contentColor = contentColor,
         ),
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+        },
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(detail, style = MaterialTheme.typography.bodySmall)
         }

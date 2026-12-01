@@ -54,14 +54,15 @@ fun filterOrders(
     val cutoff = if (days > 0) nowMillis - days * 86_400_000L else null
     return orders.asSequence()
         .filter { roomKey == null || orderRoomOption(it)?.key == roomKey }
-        .filter { order ->
-            cutoff == null || order.effectiveOrderEpochMillis(zoneId)?.let { it >= cutoff } == true
+        .map { order -> order to order.effectiveOrderEpochMillis(zoneId) }
+        .filter { (_, epochMillis) ->
+            cutoff == null || (epochMillis != null && epochMillis >= cutoff)
         }
         .sortedWith(
-            compareByDescending<RechargeOrder> {
-                it.effectiveOrderEpochMillis(zoneId) ?: Long.MIN_VALUE
-            }.thenByDescending(RechargeOrder::commitDate),
+            compareByDescending<Pair<RechargeOrder, Long?>> { it.second ?: Long.MIN_VALUE }
+                .thenByDescending { it.first.commitDate },
         )
+        .map { it.first }
         .toList()
 }
 

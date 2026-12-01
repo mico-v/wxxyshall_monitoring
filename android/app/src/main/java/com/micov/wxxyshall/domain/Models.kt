@@ -53,9 +53,10 @@ data class Reading(
     val raw: Map<String, String>,
     val epoch: Long = System.currentTimeMillis() / 1000,
     val id: Long = 0,
+    val storedTotalUsage: Double? = null,
 ) {
     val totalUsage: Double?
-        get() = show["电表总用电量"]?.trim()?.toDoubleOrNull()
+        get() = storedTotalUsage ?: show["电表总用电量"]?.trim()?.toDoubleOrNull()
 }
 
 enum class ReadingSort {

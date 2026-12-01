@@ -7,8 +7,11 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-  release:
-    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   GO_VERSION: '1.27'
@@ -122,19 +125,38 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         working-directory: android
         run: |
+          set -euo pipefail
           ./gradlew assembleDebug
           mkdir -p ../dist
           cp app/build/outputs/apk/debug/app-debug.apk ../dist/elec-android-debug.apk
+      - name: 校验 Android 签名 Secrets
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            printf '缺少 Android Release 签名 Secrets: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
       - name: 解码 Android 签名密钥
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "缺少 ANDROID_KEYSTORE_BASE64" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
       - name: 构建签名 Release APK
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: android
@@ -144,9 +166,13 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           ./gradlew assembleRelease
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk ../dist/elec-android.apk
+          cp "$APK" ../dist/elec-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -175,6 +201,7 @@ jobs:
 
       - name: 打包
         run: |
+          set -euo pipefail
           mkdir -p release
           gzip -c elec-linux-amd64 > release/elec-linux-amd64.gz
           gzip -c elec-linux-arm64 > release/elec-linux-arm64.gz
@@ -193,3 +220,4 @@ jobs:
         with:
           files: release/*
           generate_release_notes: true
+          fail_on_unmatched_files: true
