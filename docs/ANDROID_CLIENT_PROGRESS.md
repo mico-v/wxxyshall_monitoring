@@ -225,7 +225,7 @@
 
 ### 生产签名 Key
 
-状态：已在开发机生成，待离线备份并配置 GitHub Secrets
+状态：已在开发机生成并配置 GitHub Secrets，`v0.4.0` 签名发布已验证
 
 当前生产签名 key 位于仓库外：
 
@@ -287,7 +287,7 @@ android/app/build/outputs/apk/release/app-release.apk
 android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 ```
 
-开发机已使用生产签名 key 构建 Release APK。GitHub Secrets 配置完成前，CI tag 发布仍会拒绝生成未签名包。
+开发机和 GitHub Actions 均已使用生产签名 key 构建 Release APK。`v0.4.0` 发布的 APK 已通过 SHA256SUMS 和 `apksigner` 证书校验。
 
 当前文件大小：
 
@@ -301,7 +301,7 @@ Release APK: 约 2.47 MB
 1. 学校接口在晚间出现 504，真实接口验收暂时停止。
 2. Android App 尚未提交最终真实扣款；不能宣称 Android 端支付端到端完全验收。
 3. 学校支付和电表到账存在异步延迟，支付返回成功不等于余额立即变化。
-4. 生产签名 key 尚未离线备份，GitHub Secrets 尚未配置，因此 CI 暂不能发布正式 APK。
+4. 生产签名 key 尚未离线备份，后续必须继续使用同一份 key 才能覆盖升级。
 5. 学校同一账号只允许一个设备会话，Android 登录会使其他设备或服务器 token 失效。
 6. WorkManager 是最短 15 分钟的后台调度，不是精确定时；Doze、厂商省电和强制停止会延迟任务。
 7. 运行 `connectedDebugAndroidTest` 会重装目标 App 并清理其数据，测试后需要重新登录。
@@ -310,7 +310,7 @@ Release APK: 约 2.47 MB
 
 1. 验证一次新增宿舍保存，并在下一个自然 15 分钟周期确认自动采集。
 2. 用户明确授权后，使用最低金额完成一次 Android 端真实充值，验证订单状态异步更新和余额同步。
-3. 离线备份正式 Android 签名 key，再配置 GitHub Secrets。
+3. 离线备份正式 Android 签名 key 和密码。
 4. 使用正式签名 key 构建 Release APK，在全新设备完成安装、登录、通知、后台采集和升级覆盖测试。
 5. 验收通过后再确定 Git tag 和 GitHub Release。
 
