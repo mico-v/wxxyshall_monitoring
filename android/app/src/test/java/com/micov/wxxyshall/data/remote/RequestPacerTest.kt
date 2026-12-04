@@ -16,19 +16,37 @@ class RequestPacerTest {
     fun waitsForRemainingInterval() = runTest {
         var now = 1_000L
         val sleeps = mutableListOf<Long>()
-        val pacer = RequestPacer(
-            perMinute = 30,
-            clock = { now },
-            sleep = { millis ->
-                sleeps += millis
-                now += millis
-            },
-        )
+        val pacer =
+            RequestPacer(
+                perMinute = 30,
+                clock = { now },
+                sleep = { millis ->
+                    sleeps += millis
+                    now += millis
+                },
+            )
 
         pacer.await()
         now += 500
         pacer.await()
 
         assertEquals(listOf(1_500L), sleeps)
+    }
+
+    @Test
+    fun zeroClockOriginStillEnforcesSpacing() = runTest {
+        var now = 0L
+        val waits = mutableListOf<Long>()
+        val pacer =
+            RequestPacer(
+                clock = { now },
+                sleep = {
+                    waits += it
+                    now += it
+                },
+            )
+        pacer.await()
+        pacer.await()
+        assertEquals(listOf(2000L), waits)
     }
 }

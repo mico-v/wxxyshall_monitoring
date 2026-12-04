@@ -45,11 +45,15 @@ import com.micov.wxxyshall.ui.AppViewModel
 
 @Composable
 fun LoginScreen(viewModel: AppViewModel, snackbar: SnackbarHostState) {
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.micov.wxxyshall.diagnostics.Diagnostics.screen("login")
+    }
     val busy by viewModel.loginBusy.collectAsStateWithLifecycle()
     LoginContent(
         busy = busy,
         snackbar = snackbar,
         onLogin = viewModel::login,
+        onOffline = viewModel::continueOffline,
     )
 }
 
@@ -58,6 +62,7 @@ internal fun LoginContent(
     busy: Boolean,
     snackbar: SnackbarHostState,
     onLogin: (String, String) -> Unit,
+    onOffline: () -> Unit = {},
 ) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -76,20 +81,18 @@ internal fun LoginContent(
         topBar = {
             if (busy) {
                 LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "正在登录学校账号" },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "正在登录学校账号" }
                 )
             }
         },
     ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+            modifier =
+                Modifier.fillMaxSize()
+                    .padding(padding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(
@@ -115,10 +118,8 @@ internal fun LoginContent(
                 label = { Text("学校账号") },
                 enabled = !busy,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Ascii,
-                    imeAction = ImeAction.Next,
-                ),
+                keyboardOptions =
+                    KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
@@ -128,36 +129,38 @@ internal fun LoginContent(
                 label = { Text("学校密码") },
                 enabled = !busy,
                 singleLine = true,
-                visualTransformation = if (passwordVisible) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
+                visualTransformation =
+                    if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
                 trailingIcon = {
                     TextButton(
                         onClick = { passwordVisible = !passwordVisible },
                         enabled = !busy,
-                        modifier = Modifier.semantics {
-                            contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
-                        },
+                        modifier =
+                            Modifier.semantics {
+                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                            },
                     ) {
                         Text(if (passwordVisible) "隐藏" else "显示")
                     }
                 },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done,
-                ),
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = ::submit,
-                enabled = canSubmit,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Button(onClick = ::submit, enabled = canSubmit, modifier = Modifier.fillMaxWidth()) {
                 Text(if (busy) "正在登录…" else "登录")
+            }
+            TextButton(onClick = onOffline, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("离线查看本机历史")
             }
             Spacer(Modifier.height(24.dp))
             Column(

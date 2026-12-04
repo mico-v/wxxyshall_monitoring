@@ -54,24 +54,23 @@ fun SettingsScreen(viewModel: AppViewModel) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val recentReadingLimit by viewModel.recentReadingLimit.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var notificationsEnabled by remember { mutableStateOf(true) }
+    com.micov.wxxyshall.ui.components.OnResume {
+        notificationsEnabled =
+            androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
     var confirmLogout by remember { mutableStateOf(false) }
 
-    Scaffold(
-        topBar = { PageTopBar("设置") },
-    ) { padding ->
+    Scaffold(topBar = { PageTopBar("设置") }) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "theme") {
                 SettingsCard("外观") {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ThemeMode.entries.forEach { mode ->
@@ -84,7 +83,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
                                             ThemeMode.SYSTEM -> "跟随系统"
                                             ThemeMode.LIGHT -> "亮色"
                                             ThemeMode.DARK -> "暗色"
-                                        },
+                                        }
                                     )
                                 },
                             )
@@ -100,9 +99,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         RECENT_READING_LIMIT_OPTIONS.forEach { limit ->
@@ -117,19 +114,18 @@ fun SettingsScreen(viewModel: AppViewModel) {
             }
             item(key = "biometric") {
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
+                    colors =
+                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .toggleable(
-                                value = biometricEnabled,
-                                role = Role.Switch,
-                                onValueChange = viewModel::setBiometricPaymentsEnabled,
-                            )
-                            .padding(16.dp),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .toggleable(
+                                    value = biometricEnabled,
+                                    role = Role.Switch,
+                                    onValueChange = viewModel::setBiometricPaymentsEnabled,
+                                )
+                                .padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -146,10 +142,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Switch(
-                            checked = biometricEnabled,
-                            onCheckedChange = null,
-                        )
+                        Switch(checked = biometricEnabled, onCheckedChange = null)
                     }
                 }
             }
@@ -165,27 +158,29 @@ fun SettingsScreen(viewModel: AppViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(onClick = { confirmLogout = true }) {
-                        Text("退出登录")
+                    OutlinedButton(
+                        onClick = {
+                            if (session == null) viewModel.requestLogin() else confirmLogout = true
+                        }
+                    ) {
+                        Text(if (session == null) "登录学校账号" else "退出登录")
                     }
                 }
             }
             item(key = "notifications") {
                 Card(
                     onClick = {
-                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        val intent =
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                         context.startActivity(intent)
                     },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
+                    colors =
+                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -197,7 +192,9 @@ fun SettingsScreen(viewModel: AppViewModel) {
                         Column(Modifier.weight(1f)) {
                             Text("系统通知", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "低余额、每日余额和登录失效提醒",
+                                text =
+                                    if (notificationsEnabled) "通知总开关已开启；可进入检查各提醒渠道"
+                                    else "通知未开启，无法收到余额或登录失效提醒",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -210,6 +207,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
                     }
                 }
             }
+            item(key = "diagnostics") { DiagnosticsCard() }
             item(key = "privacy-note") {
                 Text(
                     text = "本应用不使用项目服务器。所有学校请求、历史读数和通知设置均保存在当前设备。",
@@ -230,31 +228,21 @@ fun SettingsScreen(viewModel: AppViewModel) {
                     onClick = {
                         confirmLogout = false
                         viewModel.logout()
-                    },
+                    }
                 ) {
                     Text("确认退出", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) {
-                    Text("取消")
-                }
-            },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
         )
     }
 }
 
 @Composable
 private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-    ) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(

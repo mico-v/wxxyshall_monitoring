@@ -56,13 +56,7 @@ import com.micov.wxxyshall.ui.components.formatBalance
 import com.micov.wxxyshall.ui.components.formatFullDateTime
 import kotlinx.coroutines.launch
 
-private val DETAIL_DAY_FILTERS = listOf(
-    1 to "1天",
-    3 to "3天",
-    7 to "7天",
-    30 to "30天",
-    0 to "全部",
-)
+private val DETAIL_DAY_FILTERS = listOf(1 to "1天", 3 to "3天", 7 to "7天", 30 to "30天", 0 to "全部")
 
 @Composable
 fun RoomDetailScreen(
@@ -95,7 +89,7 @@ fun RoomDetailScreen(
                     }
                 },
             )
-        },
+        }
     ) { padding ->
         if (target == null) {
             EmptyBlock("找不到该宿舍", Modifier.padding(padding))
@@ -103,31 +97,37 @@ fun RoomDetailScreen(
         }
         val flow = remember(target.key) { viewModel.readings(target.key) }
         val readings by flow.collectAsStateWithLifecycle(emptyList())
-        val latest = readings.lastOrNull()
+        val latestMap by viewModel.latestReadings.collectAsStateWithLifecycle()
+        val latest = latestMap[target.key]
         var days by rememberSaveable(target.key) { mutableIntStateOf(0) }
-        val cutoff = remember(days) {
-            if (days > 0) System.currentTimeMillis() / 1000 - days * 86_400L else 0L
-        }
-        val visibleReadings = remember(readings, cutoff) {
-            if (cutoff == 0L) readings else readings.filter { it.epoch >= cutoff }
-        }
-        val chartReadings = remember(visibleReadings) { visibleReadings.takeLast(500) }
-        val recentReadings = remember(visibleReadings, recentReadingLimit) {
-            visibleReadings.takeLast(recentReadingLimit).reversed()
-        }
+        val cutoff =
+            remember(days) {
+                if (days > 0) System.currentTimeMillis() / 1000 - days * 86_400L else 0L
+            }
+        val visibleReadings =
+            remember(readings, cutoff) {
+                if (cutoff == 0L) readings else readings.filter { it.epoch >= cutoff }
+            }
+        val chartFlow = remember(target.key, days) { viewModel.chartReadings(target.key, days) }
+        val chartReadings by chartFlow.collectAsStateWithLifecycle(emptyList())
+        val summaryFlow = remember(target.key, days) { viewModel.readingSummary(target.key, days) }
+        val summary by
+            summaryFlow.collectAsStateWithLifecycle(
+                com.micov.wxxyshall.domain.ReadingTableSummary(0, null, null, null, null)
+            )
+        val recentReadings =
+            remember(visibleReadings, recentReadingLimit) {
+                visibleReadings.takeLast(recentReadingLimit).reversed()
+            }
 
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "hero", contentType = "hero") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics(mergeDescendants = true) {},
+                    modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -147,9 +147,7 @@ fun RoomDetailScreen(
             }
             item(key = "range-filters", contentType = "filters") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     DETAIL_DAY_FILTERS.forEach { (value, label) ->
@@ -163,21 +161,17 @@ fun RoomDetailScreen(
             }
             item(key = "chart", contentType = "chart") {
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
+                    colors =
+                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                    ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
                             text = "剩余电量曲线",
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.semantics { heading() },
                         )
                         Spacer(Modifier.height(8.dp))
+                        Text("按所选时间范围聚合，最多展示 500 个采样点", style = MaterialTheme.typography.bodySmall)
                         BalanceChart(
                             readings = chartReadings,
                             lowBalanceThreshold = target.lowBalanceThreshold,
@@ -190,7 +184,7 @@ fun RoomDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Metric("采样点", visibleReadings.size.toString(), Modifier.weight(1f))
+                    Metric("采样点", summary.sampleCount.toString(), Modifier.weight(1f))
                     Metric(
                         label = "总用电量",
                         value = latest?.totalUsage?.let { "${formatBalance(it)} kWh" } ?: "—",
@@ -222,9 +216,7 @@ fun RoomDetailScreen(
                 }
             }
             if (recentReadings.isEmpty()) {
-                item(key = "empty-readings", contentType = "empty") {
-                    EmptyBlock("当前范围内暂无读数")
-                }
+                item(key = "empty-readings", contentType = "empty") { EmptyBlock("当前范围内暂无读数") }
             } else {
                 items(
                     items = recentReadings,
@@ -232,15 +224,14 @@ fun RoomDetailScreen(
                     contentType = { "reading-row" },
                 ) { reading ->
                     Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ),
+                        colors =
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
                         modifier = Modifier.semantics(mergeDescendants = true) {},
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -286,7 +277,8 @@ fun RoomDetailScreen(
                             deleting = true
                             deleteError = ""
                             try {
-                                viewModel.deleteTarget(target)
+                                viewModel
+                                    .deleteTarget(target)
                                     .onSuccess {
                                         confirmDelete = false
                                         onBack()
@@ -302,12 +294,7 @@ fun RoomDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !deleting,
-                    onClick = { confirmDelete = false },
-                ) {
-                    Text("取消")
-                }
+                TextButton(enabled = !deleting, onClick = { confirmDelete = false }) { Text("取消") }
             },
         )
     }
@@ -317,9 +304,10 @@ fun RoomDetailScreen(
 private fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.semantics(mergeDescendants = true) {},
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        ),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            ),
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(

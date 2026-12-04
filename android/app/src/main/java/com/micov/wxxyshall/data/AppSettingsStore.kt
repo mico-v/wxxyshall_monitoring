@@ -10,20 +10,27 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class AppSettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("app-settings", Context.MODE_PRIVATE)
-    private val _biometricPaymentsEnabled = MutableStateFlow(
-        prefs.getBoolean(KEY_BIOMETRIC_PAYMENTS, false),
-    )
-    val biometricPaymentsEnabled: StateFlow<Boolean> =
-        _biometricPaymentsEnabled.asStateFlow()
-    private val _themeMode = MutableStateFlow(
-        ThemeMode.fromWire(prefs.getString(KEY_THEME_MODE, null)),
-    )
+    private val _notificationPromptShown =
+        MutableStateFlow(prefs.getBoolean("notification_prompt_shown", false))
+    val notificationPromptShown = _notificationPromptShown.asStateFlow()
+
+    fun markNotificationPromptShown() {
+        prefs.edit().putBoolean("notification_prompt_shown", true).apply()
+        _notificationPromptShown.value = true
+    }
+
+    private val _biometricPaymentsEnabled =
+        MutableStateFlow(prefs.getBoolean(KEY_BIOMETRIC_PAYMENTS, false))
+    val biometricPaymentsEnabled: StateFlow<Boolean> = _biometricPaymentsEnabled.asStateFlow()
+    private val _themeMode =
+        MutableStateFlow(ThemeMode.fromWire(prefs.getString(KEY_THEME_MODE, null)))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
-    private val _recentReadingLimit = MutableStateFlow(
-        normalizeRecentReadingLimit(
-            prefs.getInt(KEY_RECENT_READING_LIMIT, DEFAULT_RECENT_READING_LIMIT),
-        ),
-    )
+    private val _recentReadingLimit =
+        MutableStateFlow(
+            normalizeRecentReadingLimit(
+                prefs.getInt(KEY_RECENT_READING_LIMIT, DEFAULT_RECENT_READING_LIMIT)
+            )
+        )
     val recentReadingLimit: StateFlow<Int> = _recentReadingLimit.asStateFlow()
 
     fun setBiometricPaymentsEnabled(enabled: Boolean) {

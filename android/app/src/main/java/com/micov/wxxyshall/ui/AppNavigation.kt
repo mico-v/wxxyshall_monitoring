@@ -11,10 +11,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -22,24 +25,31 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,11 +95,9 @@ private object Routes {
             "&building=${android.net.Uri.encode(building)}" +
             "&room=${android.net.Uri.encode(room)}"
 
-    fun readings(key: String): String =
-        "readings?key=${android.net.Uri.encode(key)}"
+    fun readings(key: String): String = "readings?key=${android.net.Uri.encode(key)}"
 
-    fun orderDetail(orderId: String): String =
-        "order?orderId=${android.net.Uri.encode(orderId)}"
+    fun orderDetail(orderId: String): String = "order?orderId=${android.net.Uri.encode(orderId)}"
 }
 
 private data class BottomDestination(
@@ -99,50 +107,79 @@ private data class BottomDestination(
     val selectedIcon: ImageVector,
 )
 
-private val BOTTOM_DESTINATIONS = listOf(
-    BottomDestination(
-        route = Routes.DASHBOARD,
-        label = "总览",
-        icon = Icons.Outlined.Home,
-        selectedIcon = Icons.Filled.Home,
-    ),
-    BottomDestination(
-        route = Routes.ORDERS,
-        label = "订单",
-        icon = Icons.AutoMirrored.Outlined.List,
-        selectedIcon = Icons.AutoMirrored.Filled.List,
-    ),
-    BottomDestination(
-        route = Routes.SETTINGS,
-        label = "设置",
-        icon = Icons.Outlined.Settings,
-        selectedIcon = Icons.Filled.Settings,
-    ),
-)
+private val BOTTOM_DESTINATIONS =
+    listOf(
+        BottomDestination(
+            route = Routes.DASHBOARD,
+            label = "总览",
+            icon = Icons.Outlined.Home,
+            selectedIcon = Icons.Filled.Home,
+        ),
+        BottomDestination(
+            route = Routes.ORDERS,
+            label = "订单",
+            icon = Icons.AutoMirrored.Outlined.List,
+            selectedIcon = Icons.AutoMirrored.Filled.List,
+        ),
+        BottomDestination(
+            route = Routes.SETTINGS,
+            label = "设置",
+            icon = Icons.Outlined.Settings,
+            selectedIcon = Icons.Filled.Settings,
+        ),
+    )
 
 @Composable
 fun WxxyshallRoot(activity: MainActivity) {
     val viewModel: AppViewModel = viewModel()
     val ready by viewModel.sessionReady.collectAsStateWithLifecycle()
+    val loginRequired by viewModel.loginRequired.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val warmDeepLink by activity.warmDeepLink.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {}
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    LaunchedEffect(session) {
-        if (session != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
+    val promptShown by viewModel.notificationPromptShown.collectAsStateWithLifecycle()
+    var explainNotifications by remember { mutableStateOf(false) }
+    LaunchedEffect(session, promptShown) {
+        if (
+            session != null &&
+                !promptShown &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
         ) {
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            explainNotifications = true
         }
+    }
+    if (explainNotifications && session != null) {
+        fun dismiss() {
+            viewModel.markNotificationPromptShown()
+            explainNotifications = false
+        }
+        AlertDialog(
+            onDismissRequest = { dismiss() },
+            title = { Text("开启余额提醒？") },
+            text = { Text("通知用于低余额、每日余额和登录失效提醒。拒绝不影响查看历史，之后可在设置中开启。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        dismiss()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                ) {
+                    Text("继续开启")
+                }
+            },
+            dismissButton = { TextButton(onClick = { dismiss() }) { Text("暂不开启") } },
+        )
     }
     LaunchedEffect(message) {
         message?.let {
@@ -152,20 +189,12 @@ fun WxxyshallRoot(activity: MainActivity) {
     }
 
     if (!ready) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = "正在恢复登录状态" },
-        ) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
-            )
+        Box(modifier = Modifier.fillMaxSize().semantics { contentDescription = "正在恢复登录状态" }) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
         return
     }
-    if (session == null) {
+    if (session == null && loginRequired) {
         LoginScreen(viewModel, snackbar)
         return
     }
@@ -189,7 +218,9 @@ private fun MainNavigation(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showBottomBar = route == Routes.DASHBOARD || route == Routes.ORDERS || route == Routes.SETTINGS
+    LaunchedEffect(route) { route?.let { com.micov.wxxyshall.diagnostics.Diagnostics.screen(it) } }
+    val showBottomBar =
+        route == Routes.DASHBOARD || route == Routes.ORDERS || route == Routes.SETTINGS
     val biometric = remember(activity) { BiometricAuth(activity) }
 
     LaunchedEffect(warmDeepLink) {
@@ -207,30 +238,27 @@ private fun MainNavigation(
         onWarmDeepLinkConsumed()
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        Row(Modifier.fillMaxSize()) {
+            if (wide && showBottomBar) {
+                NavigationRail {
                     BOTTOM_DESTINATIONS.forEach { destination ->
-                        val selected = route == destination.route
-                        NavigationBarItem(
-                            selected = selected,
+                        NavigationRailItem(
+                            selected = route == destination.route,
                             onClick = {
-                                if (selected) return@NavigationBarItem
-                                navController.navigate(destination.route) {
-                                    popUpTo(Routes.DASHBOARD) {
-                                        saveState = true
+                                if (route != destination.route)
+                                    navController.navigate(destination.route) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
                             },
                             icon = {
                                 Icon(
-                                    imageVector = if (selected) destination.selectedIcon else destination.icon,
-                                    contentDescription = null,
+                                    if (route == destination.route) destination.selectedIcon
+                                    else destination.icon,
+                                    null,
                                 )
                             },
                             label = { Text(destination.label) },
@@ -238,151 +266,230 @@ private fun MainNavigation(
                     }
                 }
             }
-        },
-    ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = Routes.DASHBOARD,
-            modifier = Modifier.padding(padding),
-            enterTransition = {
-                fadeIn(tween(180)) + slideInHorizontally(tween(240)) { it / 7 }
-            },
-            exitTransition = {
-                fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { -it / 10 }
-            },
-            popEnterTransition = {
-                fadeIn(tween(180)) + slideInHorizontally(tween(240)) { -it / 7 }
-            },
-            popExitTransition = {
-                fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { it / 10 }
-            },
-        ) {
-            composable(Routes.DASHBOARD) {
-                DashboardScreen(
-                    viewModel = viewModel,
-                    onRoom = { target ->
-                        navController.navigate(Routes.room(target.campus, target.building, target.room))
-                    },
-                    onAdd = { navController.navigate(Routes.editRoom()) },
-                )
-            }
-            composable(
-                route = Routes.ROOM,
-                arguments = listOf(
-                    navArgument("campus") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("building") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("room") { type = NavType.StringType; defaultValue = "" },
-                ),
-                deepLinks = listOf(
-                    navDeepLink {
-                        uriPattern =
-                            "wxxyshall://room?campus={campus}&building={building}&room={room}"
-                    },
-                ),
-            ) { entry ->
-                val targets by viewModel.targets.collectAsStateWithLifecycle()
-                val campus = entry.arguments?.getString("campus").orEmpty()
-                val building = entry.arguments?.getString("building").orEmpty()
-                val room = entry.arguments?.getString("room").orEmpty()
-                val target = remember(targets, campus, building, room) {
-                    targets.firstOrNull {
-                        it.campus == campus && it.building == building && it.room == room
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = {
+                    if (showBottomBar && !wide) {
+                        NavigationBar {
+                            BOTTOM_DESTINATIONS.forEach { destination ->
+                                val selected = route == destination.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (selected) return@NavigationBarItem
+                                        navController.navigate(destination.route) {
+                                            popUpTo(Routes.DASHBOARD) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector =
+                                                if (selected) destination.selectedIcon
+                                                else destination.icon,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    label = { Text(destination.label) },
+                                )
+                            }
+                        }
                     }
-                }
-                RoomDetailScreen(
-                    viewModel = viewModel,
-                    target = target,
-                    onBack = { navController.popBackStack() },
-                    onEdit = { target?.let { navController.navigate(Routes.editRoom(it.key)) } },
-                    onRecharge = {
-                        target?.let {
-                            navController.navigate(
-                                Routes.recharge(it.campus, it.building, it.room),
+                },
+            ) { padding ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.DASHBOARD,
+                        modifier = Modifier.padding(padding).widthIn(max = 1000.dp).fillMaxSize(),
+                        enterTransition = {
+                            fadeIn(tween(180)) + slideInHorizontally(tween(240)) { it / 7 }
+                        },
+                        exitTransition = {
+                            fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { -it / 10 }
+                        },
+                        popEnterTransition = {
+                            fadeIn(tween(180)) + slideInHorizontally(tween(240)) { -it / 7 }
+                        },
+                        popExitTransition = {
+                            fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { it / 10 }
+                        },
+                    ) {
+                        composable(Routes.DASHBOARD) {
+                            DashboardScreen(
+                                viewModel = viewModel,
+                                onRoom = { target ->
+                                    navController.navigate(
+                                        Routes.room(target.campus, target.building, target.room)
+                                    )
+                                },
+                                onAdd = { navController.navigate(Routes.editRoom()) },
                             )
                         }
-                    },
-                    onOpenTable = {
-                        target?.let { navController.navigate(Routes.readings(it.key)) }
-                    },
-                )
-            }
-            composable(
-                route = Routes.READINGS,
-                arguments = listOf(
-                    navArgument("key") { type = NavType.StringType; defaultValue = "" },
-                ),
-            ) { entry ->
-                val targets by viewModel.targets.collectAsStateWithLifecycle()
-                val key = entry.arguments?.getString("key").orEmpty()
-                val target = remember(targets, key) { targets.firstOrNull { it.key == key } }
-                ReadingTableScreen(
-                    viewModel = viewModel,
-                    target = target,
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(
-                route = Routes.EDIT_ROOM,
-                arguments = listOf(
-                    navArgument("key") { type = NavType.StringType; defaultValue = "" },
-                ),
-            ) { entry ->
-                val targets by viewModel.targets.collectAsStateWithLifecycle()
-                val key = entry.arguments?.getString("key").orEmpty()
-                val existing = remember(targets, key) { targets.firstOrNull { it.key == key } }
-                AddRoomScreen(
-                    viewModel = viewModel,
-                    existing = existing,
-                    onBack = { navController.popBackStack() },
-                    onSaved = { navController.popBackStack() },
-                )
-            }
-            composable(
-                route = Routes.RECHARGE,
-                arguments = listOf(
-                    navArgument("campus") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("building") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("room") { type = NavType.StringType; defaultValue = "" },
-                ),
-            ) { entry ->
-                val targets by viewModel.targets.collectAsStateWithLifecycle()
-                val campus = entry.arguments?.getString("campus").orEmpty()
-                val building = entry.arguments?.getString("building").orEmpty()
-                val room = entry.arguments?.getString("room").orEmpty()
-                val target = remember(targets, campus, building, room) {
-                    targets.firstOrNull {
-                        it.campus == campus && it.building == building && it.room == room
+                        composable(
+                            route = Routes.ROOM,
+                            arguments =
+                                listOf(
+                                    navArgument("campus") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                    navArgument("building") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                    navArgument("room") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                ),
+                            deepLinks =
+                                listOf(
+                                    navDeepLink {
+                                        uriPattern =
+                                            "wxxyshall://room?campus={campus}&building={building}&room={room}"
+                                    }
+                                ),
+                        ) { entry ->
+                            val targets by viewModel.targets.collectAsStateWithLifecycle()
+                            val campus = entry.arguments?.getString("campus").orEmpty()
+                            val building = entry.arguments?.getString("building").orEmpty()
+                            val room = entry.arguments?.getString("room").orEmpty()
+                            val target =
+                                remember(targets, campus, building, room) {
+                                    targets.firstOrNull {
+                                        it.campus == campus &&
+                                            it.building == building &&
+                                            it.room == room
+                                    }
+                                }
+                            RoomDetailScreen(
+                                viewModel = viewModel,
+                                target = target,
+                                onBack = { navController.popBackStack() },
+                                onEdit = {
+                                    target?.let { navController.navigate(Routes.editRoom(it.key)) }
+                                },
+                                onRecharge = {
+                                    target?.let {
+                                        navController.navigate(
+                                            Routes.recharge(it.campus, it.building, it.room)
+                                        )
+                                    }
+                                },
+                                onOpenTable = {
+                                    target?.let { navController.navigate(Routes.readings(it.key)) }
+                                },
+                            )
+                        }
+                        composable(
+                            route = Routes.READINGS,
+                            arguments =
+                                listOf(
+                                    navArgument("key") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    }
+                                ),
+                        ) { entry ->
+                            val targets by viewModel.targets.collectAsStateWithLifecycle()
+                            val key = entry.arguments?.getString("key").orEmpty()
+                            val target =
+                                remember(targets, key) { targets.firstOrNull { it.key == key } }
+                            ReadingTableScreen(
+                                viewModel = viewModel,
+                                target = target,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                        composable(
+                            route = Routes.EDIT_ROOM,
+                            arguments =
+                                listOf(
+                                    navArgument("key") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    }
+                                ),
+                        ) { entry ->
+                            val targets by viewModel.targets.collectAsStateWithLifecycle()
+                            val key = entry.arguments?.getString("key").orEmpty()
+                            val existing =
+                                remember(targets, key) { targets.firstOrNull { it.key == key } }
+                            AddRoomScreen(
+                                viewModel = viewModel,
+                                existing = existing,
+                                onBack = { navController.popBackStack() },
+                                onSaved = { navController.popBackStack() },
+                            )
+                        }
+                        composable(
+                            route = Routes.RECHARGE,
+                            arguments =
+                                listOf(
+                                    navArgument("campus") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                    navArgument("building") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                    navArgument("room") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                ),
+                        ) { entry ->
+                            val targets by viewModel.targets.collectAsStateWithLifecycle()
+                            val campus = entry.arguments?.getString("campus").orEmpty()
+                            val building = entry.arguments?.getString("building").orEmpty()
+                            val room = entry.arguments?.getString("room").orEmpty()
+                            val target =
+                                remember(targets, campus, building, room) {
+                                    targets.firstOrNull {
+                                        it.campus == campus &&
+                                            it.building == building &&
+                                            it.room == room
+                                    }
+                                }
+                            RechargeScreen(
+                                viewModel = viewModel,
+                                target = target,
+                                biometric = biometric,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                        composable(Routes.ORDERS) {
+                            OrdersScreen(
+                                viewModel = viewModel,
+                                onOrder = { order ->
+                                    navController.navigate(Routes.orderDetail(order.orderId))
+                                },
+                            )
+                        }
+                        composable(
+                            route = Routes.ORDER_DETAIL,
+                            arguments =
+                                listOf(
+                                    navArgument("orderId") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
+                                    }
+                                ),
+                        ) { entry ->
+                            OrderDetailScreen(
+                                viewModel = viewModel,
+                                orderId = entry.arguments?.getString("orderId").orEmpty(),
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                        composable(Routes.SETTINGS) { SettingsScreen(viewModel) }
                     }
                 }
-                RechargeScreen(
-                    viewModel = viewModel,
-                    target = target,
-                    biometric = biometric,
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(Routes.ORDERS) {
-                OrdersScreen(
-                    viewModel = viewModel,
-                    onOrder = { order ->
-                        navController.navigate(Routes.orderDetail(order.orderId))
-                    },
-                )
-            }
-            composable(
-                route = Routes.ORDER_DETAIL,
-                arguments = listOf(
-                    navArgument("orderId") { type = NavType.StringType; defaultValue = "" },
-                ),
-            ) { entry ->
-                OrderDetailScreen(
-                    viewModel = viewModel,
-                    orderId = entry.arguments?.getString("orderId").orEmpty(),
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(Routes.SETTINGS) {
-                SettingsScreen(viewModel)
             }
         }
     }

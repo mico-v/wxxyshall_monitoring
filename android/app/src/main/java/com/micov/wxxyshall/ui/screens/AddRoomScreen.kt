@@ -66,46 +66,53 @@ fun AddRoomScreen(
     var building by rememberSaveable(existing?.key) { mutableStateOf(existing?.building.orEmpty()) }
     var room by rememberSaveable(existing?.key) { mutableStateOf(existing?.room.orEmpty()) }
     var label by rememberSaveable(existing?.key) { mutableStateOf(existing?.label.orEmpty()) }
-    var interval by rememberSaveable(existing?.key) {
-        mutableStateOf((existing?.pollIntervalMinutes ?: 60).toString())
-    }
-    var notifyMode by rememberSaveable(existing?.key) {
-        mutableStateOf(existing?.notifyMode ?: NotificationMode.ALERT)
-    }
-    var notifyTime by rememberSaveable(existing?.key) {
-        mutableStateOf(existing?.notifyTime ?: "08:00")
-    }
-    var threshold by rememberSaveable(existing?.key) {
-        mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString())
-    }
+    var interval by
+        rememberSaveable(existing?.key) {
+            mutableStateOf((existing?.pollIntervalMinutes ?: 60).toString())
+        }
+    var notifyMode by
+        rememberSaveable(existing?.key) {
+            mutableStateOf(existing?.notifyMode ?: NotificationMode.ALERT)
+        }
+    var notifyTime by
+        rememberSaveable(existing?.key) { mutableStateOf(existing?.notifyTime ?: "08:00") }
+    var threshold by
+        rememberSaveable(existing?.key) {
+            mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString())
+        }
     var loadingOptions by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
     val intervalValue = interval.toIntOrNull()
-    val intervalInvalid = interval.isNotBlank() &&
-        (intervalValue == null || intervalValue !in 15..10_080)
+    val intervalInvalid =
+        interval.isNotBlank() && (intervalValue == null || intervalValue !in 15..10_080)
     val thresholdValue = threshold.toDoubleOrNull()
-    val thresholdInvalid = threshold.isNotBlank() &&
-        (thresholdValue == null || !thresholdValue.isFinite() || thresholdValue < 0.0)
-    val notifyTimeInvalid = notifyMode == NotificationMode.DAILY &&
-        notifyTime.isNotBlank() &&
-        !NOTIFY_TIME_REGEX.matches(notifyTime)
+    val thresholdInvalid =
+        threshold.isNotBlank() &&
+            (thresholdValue == null || !thresholdValue.isFinite() || thresholdValue < 0.0)
+    val notifyTimeInvalid =
+        notifyMode == NotificationMode.DAILY &&
+            notifyTime.isNotBlank() &&
+            !NOTIFY_TIME_REGEX.matches(notifyTime)
 
     suspend fun loadInitialOptions() {
         loadingOptions = true
         error = ""
         try {
-            viewModel.loadCampuses()
+            viewModel
+                .loadCampuses()
                 .onSuccess { campuses = it }
                 .onFailure { error = it.message ?: "校区加载失败" }
             if (campus.isNotBlank()) {
-                viewModel.loadBuildings(campus)
+                viewModel
+                    .loadBuildings(campus)
                     .onSuccess { buildings = it }
                     .onFailure { error = it.message ?: "楼栋加载失败" }
             }
             if (campus.isNotBlank() && building.isNotBlank()) {
-                viewModel.loadRooms(campus, building)
+                viewModel
+                    .loadRooms(campus, building)
                     .onSuccess { rooms = it }
                     .onFailure { error = it.message ?: "房间加载失败" }
             }
@@ -114,9 +121,7 @@ fun AddRoomScreen(
         }
     }
 
-    LaunchedEffect(existing?.key) {
-        loadInitialOptions()
-    }
+    LaunchedEffect(existing?.key) { loadInitialOptions() }
 
     Scaffold(
         topBar = {
@@ -124,21 +129,17 @@ fun AddRoomScreen(
                 PageTopBar(if (existing == null) "添加宿舍" else "编辑宿舍", onBack)
                 if (loadingOptions || saving) {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
+                        modifier =
+                            Modifier.fillMaxWidth().semantics {
                                 contentDescription = if (saving) "正在保存宿舍配置" else "正在加载宿舍选项"
-                            },
+                            }
                     )
                 }
             }
-        },
+        }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding(),
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -159,7 +160,8 @@ fun AddRoomScreen(
                                 loadingOptions = true
                                 error = ""
                                 try {
-                                    viewModel.loadBuildings(option.value)
+                                    viewModel
+                                        .loadBuildings(option.value)
                                         .onSuccess { buildings = it }
                                         .onFailure { error = it.message ?: "楼栋加载失败" }
                                 } finally {
@@ -185,7 +187,8 @@ fun AddRoomScreen(
                                 loadingOptions = true
                                 error = ""
                                 try {
-                                    viewModel.loadRooms(campus, option.value)
+                                    viewModel
+                                        .loadRooms(campus, option.value)
                                         .onSuccess { rooms = it }
                                         .onFailure { error = it.message ?: "房间加载失败" }
                                 } finally {
@@ -205,13 +208,13 @@ fun AddRoomScreen(
                     onSelected = { room = it.value },
                 )
             }
-            if (!loadingOptions && campuses.isEmpty()) {
+            if (!loadingOptions && (campuses.isEmpty() || error.isNotBlank())) {
                 item(key = "retry-options") {
                     OutlinedButton(
                         onClick = { scope.launch { loadInitialOptions() } },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("重新加载校区与宿舍列表")
+                        Text("重试加载校区、楼栋和房间")
                     }
                 }
             }
@@ -239,7 +242,7 @@ fun AddRoomScreen(
                                 "请输入 15 到 10080 之间的分钟数"
                             } else {
                                 "Android 后台最短为 15 分钟"
-                            },
+                            }
                         )
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -266,7 +269,7 @@ fun AddRoomScreen(
                                             NotificationMode.ALERT -> "低余额"
                                             NotificationMode.DAILY -> "每日"
                                             NotificationMode.NONE -> "关闭"
-                                        },
+                                        }
                                     )
                                 },
                             )
@@ -281,11 +284,12 @@ fun AddRoomScreen(
                     label = { Text("低余额阈值（kWh）") },
                     isError = thresholdInvalid,
                     enabled = !saving,
-                    supportingText = if (thresholdInvalid) {
-                        { Text("请输入大于或等于 0 的数字") }
-                    } else {
-                        null
-                    },
+                    supportingText =
+                        if (thresholdInvalid) {
+                            { Text("请输入大于或等于 0 的数字") }
+                        } else {
+                            null
+                        },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -300,11 +304,12 @@ fun AddRoomScreen(
                         placeholder = { Text("例如：08:00") },
                         isError = notifyTimeInvalid,
                         enabled = !saving,
-                        supportingText = if (notifyTimeInvalid) {
-                            { Text("请输入有效的 24 小时制时间，例如 08:00 或 21:30") }
-                        } else {
-                            null
-                        },
+                        supportingText =
+                            if (notifyTimeInvalid) {
+                                { Text("请输入有效的 24 小时制时间，例如 08:00 或 21:30") }
+                            } else {
+                                null
+                            },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -320,33 +325,37 @@ fun AddRoomScreen(
                 }
             }
             item(key = "save") {
-                val formValid = campus.isNotBlank() &&
-                    building.isNotBlank() &&
-                    room.isNotBlank() &&
-                    !intervalInvalid &&
-                    intervalValue != null &&
-                    !thresholdInvalid &&
-                    thresholdValue != null &&
-                    !notifyTimeInvalid &&
-                    (notifyMode != NotificationMode.DAILY || NOTIFY_TIME_REGEX.matches(notifyTime))
+                val formValid =
+                    campus.isNotBlank() &&
+                        building.isNotBlank() &&
+                        room.isNotBlank() &&
+                        !intervalInvalid &&
+                        intervalValue != null &&
+                        !thresholdInvalid &&
+                        thresholdValue != null &&
+                        !notifyTimeInvalid &&
+                        (notifyMode != NotificationMode.DAILY ||
+                            NOTIFY_TIME_REGEX.matches(notifyTime))
                 Button(
                     enabled = !loadingOptions && !saving && formValid,
                     onClick = {
-                        val draft = TargetDraft(
-                            campus = campus,
-                            building = building,
-                            room = room,
-                            label = label,
-                            pollIntervalMinutes = intervalValue ?: 0,
-                            notifyMode = notifyMode,
-                            notifyTime = notifyTime,
-                            lowBalanceThreshold = thresholdValue ?: -1.0,
-                        )
+                        val draft =
+                            TargetDraft(
+                                campus = campus,
+                                building = building,
+                                room = room,
+                                label = label,
+                                pollIntervalMinutes = intervalValue ?: 0,
+                                notifyMode = notifyMode,
+                                notifyTime = notifyTime,
+                                lowBalanceThreshold = thresholdValue ?: -1.0,
+                            )
                         scope.launch {
                             saving = true
                             error = ""
                             try {
-                                viewModel.saveTarget(existing, draft)
+                                viewModel
+                                    .saveTarget(existing, draft)
                                     .onSuccess { onSaved() }
                                     .onFailure { error = it.message ?: "保存失败" }
                             } finally {
@@ -354,9 +363,7 @@ fun AddRoomScreen(
                             }
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
                 ) {
                     Text(if (saving) "保存中…" else "保存配置")
                 }
@@ -385,20 +392,10 @@ private fun SelectionField(
             readOnly = true,
             enabled = enabled,
             label = { Text(label) },
-            trailingIcon = {
-                Icon(
-                    Icons.Outlined.ArrowDropDown,
-                    contentDescription = null,
-                )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(),
+            trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(),
         )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(option.name) },

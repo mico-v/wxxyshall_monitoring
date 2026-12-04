@@ -1,5 +1,6 @@
 package com.micov.wxxyshall.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -23,10 +24,7 @@ data class TargetEntity(
 
 @Entity(
     tableName = "readings",
-    indices = [
-        Index(value = ["targetKey", "epoch"]),
-        Index(value = ["epoch"]),
-    ],
+    indices = [Index(value = ["targetKey", "epoch"]), Index(value = ["epoch"])],
 )
 data class ReadingEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -68,7 +66,23 @@ data class PendingPaymentEntity(
     val methodCode: String,
     val methodNoPassword: Int,
     val methodChooseAccount: Boolean,
+    @ColumnInfo(defaultValue = "''") val campusName: String = "",
+    @ColumnInfo(defaultValue = "''") val buildingName: String = "",
+    @ColumnInfo(defaultValue = "''") val roomName: String = "",
+    @ColumnInfo(defaultValue = "''") val ownerAccount: String = "",
+    @ColumnInfo(defaultValue = "''") val campus: String = "",
+    @ColumnInfo(defaultValue = "''") val building: String = "",
+    @ColumnInfo(defaultValue = "''") val room: String = "",
+    @ColumnInfo(defaultValue = "409") val feeItemId: Int = 409,
     val stage: String,
     val expiresAt: Long,
     val createdAt: Long,
+)
+
+/** Hot-path projections deliberately omit the potentially large JSON blobs. */
+data class ReadingLiteProjection(
+    val id: Long,
+    val epoch: Long,
+    val surplusCharge: Double?,
+    val totalUsage: Double?,
 )

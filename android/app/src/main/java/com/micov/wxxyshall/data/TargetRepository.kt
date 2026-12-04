@@ -10,9 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 class TargetRepository(private val dao: TargetDao) {
-    val targets: Flow<List<Target>> = dao.observeAll().map { rows ->
-        rows.map { it.toDomain() }
-    }
+    val targets: Flow<List<Target>> = dao.observeAll().map { rows -> rows.map { it.toDomain() } }
 
     suspend fun all(): List<Target> = dao.getAll().map { it.toDomain() }
 
@@ -27,29 +25,30 @@ class TargetRepository(private val dao: TargetDao) {
         require(draft.campus.isNotBlank() && draft.building.isNotBlank() && draft.room.isNotBlank())
         val key = Target.key(draft.campus, draft.building, draft.room)
         val existing = dao.get(key)
-        val target = Target(
-            key = key,
-            campus = draft.campus.trim(),
-            building = draft.building.trim(),
-            room = draft.room.trim(),
-            label = draft.label.trim().ifBlank {
-                "${draft.campus}/${draft.building}/${draft.room}"
-            },
-            pollIntervalMinutes = draft.pollIntervalMinutes.coerceAtLeast(MIN_POLL_INTERVAL_MINUTES),
-            notifyMode = draft.notifyMode,
-            notifyTime = draft.notifyTime,
-            lowBalanceThreshold = draft.lowBalanceThreshold.coerceAtLeast(0.0),
-            nextDueAt = 0,
-            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
-        )
+        val target =
+            Target(
+                key = key,
+                campus = draft.campus.trim(),
+                building = draft.building.trim(),
+                room = draft.room.trim(),
+                label =
+                    draft.label.trim().ifBlank {
+                        "${draft.campus}/${draft.building}/${draft.room}"
+                    },
+                pollIntervalMinutes =
+                    draft.pollIntervalMinutes.coerceAtLeast(MIN_POLL_INTERVAL_MINUTES),
+                notifyMode = draft.notifyMode,
+                notifyTime = draft.notifyTime,
+                lowBalanceThreshold = draft.lowBalanceThreshold.coerceAtLeast(0.0),
+                nextDueAt = 0,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            )
         dao.upsert(target.toEntity())
         return target
     }
 
     suspend fun delete(key: String) {
-        dao.deleteReadings(key)
-        dao.deleteNotificationState(key)
-        dao.delete(key)
+        dao.deleteWithHistory(key)
     }
 
     suspend fun updateNextDue(key: String, nextDueAt: Long) {

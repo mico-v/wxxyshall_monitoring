@@ -40,11 +40,7 @@ private val FULL_DATE_TIME_FORMATTER: DateTimeFormatter =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PageTopBar(
-    title: String,
-    onBack: (() -> Unit)? = null,
-    actions: @Composable () -> Unit = {},
-) {
+fun PageTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     CenterAlignedTopAppBar(
         title = {
             Text(
@@ -66,13 +62,23 @@ fun PageTopBar(
 }
 
 @Composable
-fun BalancePill(value: Double?, threshold: Double, modifier: Modifier = Modifier) {
+fun BalancePill(
+    value: Double?,
+    threshold: Double,
+    modifier: Modifier = Modifier,
+    stale: Boolean = false,
+) {
     val label: String
     val background: Color
     val foreground: Color
     when {
         value == null -> {
             label = "待采集"
+            background = MaterialTheme.colorScheme.surfaceVariant
+            foreground = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        stale -> {
+            label = "待更新"
             background = MaterialTheme.colorScheme.surfaceVariant
             foreground = MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -89,10 +95,11 @@ fun BalancePill(value: Double?, threshold: Double, modifier: Modifier = Modifier
     }
     Text(
         text = label,
-        modifier = modifier
-            .background(background, RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .semantics { contentDescription = "余额状态：$label" },
+        modifier =
+            modifier
+                .background(background, RoundedCornerShape(999.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .semantics { contentDescription = "余额状态：$label" },
         color = foreground,
         style = MaterialTheme.typography.labelMedium,
         maxLines = 1,
@@ -106,9 +113,7 @@ fun KeyValueRow(
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {},
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -128,16 +133,12 @@ fun KeyValueRow(
 }
 
 @Composable
-fun EmptyBlock(
-    text: String,
-    modifier: Modifier = Modifier,
-    supportingText: String? = null,
-) {
+fun EmptyBlock(text: String, modifier: Modifier = Modifier, supportingText: String? = null) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 48.dp)
-            .semantics(mergeDescendants = true) {},
+        modifier =
+            modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp).semantics(
+                mergeDescendants = true
+            ) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(

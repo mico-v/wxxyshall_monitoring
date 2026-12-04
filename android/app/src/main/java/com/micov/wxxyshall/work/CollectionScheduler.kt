@@ -13,15 +13,15 @@ import java.util.concurrent.TimeUnit
 
 class CollectionScheduler(private val context: Context) {
     private val workManager = WorkManager.getInstance(context)
-    private val constraints = Constraints.Builder()
-        .setRequiredNetworkType(NetworkType.CONNECTED)
-        .build()
+    private val constraints =
+        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     fun schedule() {
-        val request = PeriodicWorkRequestBuilder<CollectionWorker>(15, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .addTag(TAG_PERIODIC)
-            .build()
+        val request =
+            PeriodicWorkRequestBuilder<CollectionWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .addTag(TAG_PERIODIC)
+                .build()
         workManager.enqueueUniquePeriodicWork(
             PERIODIC_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
@@ -29,12 +29,24 @@ class CollectionScheduler(private val context: Context) {
         )
     }
 
-    fun collectNow() {
-        val request = OneTimeWorkRequestBuilder<CollectionWorker>()
-            .setConstraints(constraints)
-            .setInputData(workDataOf(CollectionWorker.KEY_FORCE to true))
-            .addTag(TAG_MANUAL)
-            .build()
+    val manualWork = workManager.getWorkInfosForUniqueWorkFlow(MANUAL_NAME)
+
+    fun cancelPeriodic() = workManager.cancelUniqueWork(PERIODIC_NAME)
+
+    fun cancelAll() {
+        cancelPeriodic()
+        cancelManual()
+    }
+
+    fun cancelManual() = workManager.cancelUniqueWork(MANUAL_NAME)
+
+    fun collectNow(force: Boolean = true) {
+        val request =
+            OneTimeWorkRequestBuilder<CollectionWorker>()
+                .setConstraints(constraints)
+                .setInputData(workDataOf(CollectionWorker.KEY_FORCE to force))
+                .addTag(TAG_MANUAL)
+                .build()
         workManager.enqueueUniqueWork(MANUAL_NAME, ExistingWorkPolicy.KEEP, request)
     }
 

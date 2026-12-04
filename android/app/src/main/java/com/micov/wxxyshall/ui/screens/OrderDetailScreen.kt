@@ -24,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,13 +49,18 @@ import com.micov.wxxyshall.ui.components.orderTail
 import kotlinx.coroutines.launch
 
 @Composable
-fun OrderDetailScreen(
-    viewModel: AppViewModel,
-    orderId: String,
-    onBack: () -> Unit,
-) {
+fun OrderDetailScreen(viewModel: AppViewModel, orderId: String, onBack: () -> Unit) {
     val cachedOrders by viewModel.cachedOrders.collectAsStateWithLifecycle()
     val order = cachedOrders[orderId]
+    var loadError by remember(orderId) { mutableStateOf("") }
+    var loading by remember(orderId) { mutableStateOf(true) }
+    LaunchedEffect(orderId) {
+        try {
+            viewModel.getOrder(orderId).onFailure { loadError = it.message ?: "订单加载失败" }
+        } finally {
+            loading = false
+        }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmCancel by remember { mutableStateOf(false) }
@@ -69,78 +75,100 @@ fun OrderDetailScreen(
                     onBack = onBack,
                     actions = {
                         if (order != null) {
-                            IconButton(onClick = {
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "订单详情")
-                                    putExtra(Intent.EXTRA_TEXT, order.toShareText())
+                            IconButton(
+                                onClick = {
+                                    val intent =
+                                        Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "订单详情")
+                                            putExtra(Intent.EXTRA_TEXT, order.toShareText())
+                                        }
+                                    context.startActivity(Intent.createChooser(intent, "分享订单信息"))
                                 }
-                                context.startActivity(Intent.createChooser(intent, "分享订单信息"))
-                            }) {
+                            ) {
                                 Icon(Icons.Outlined.Share, contentDescription = "分享订单信息")
                             }
                         }
                     },
                 )
-                if (cancelBusy) {
+                if (cancelBusy || loading) {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "正在取消待支付订单" },
+                        modifier =
+                            Modifier.fillMaxWidth().semantics { contentDescription = "正在取消待支付订单" }
                     )
                 }
             }
-        },
+        }
     ) { padding ->
         if (order == null) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            ) {
-                EmptyBlock("订单缓存已失效，请返回列表刷新")
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                EmptyBlock(if (loading) "正在加载学校订单" else loadError.ifBlank { "订单不存在" })
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            loading = true
+                            try {
+                                viewModel.getOrder(orderId).onFailure {
+                                    loadError = it.message ?: "加载失败"
+                                }
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    },
+                    enabled = !loading,
+                ) {
+                    Text("重新加载")
+                }
             }
             return@Scaffold
         }
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (loadError.isNotBlank()) {
+                item(key = "refresh-error") {
+                    Text("刷新失败，当前显示缓存：$loadError", color = MaterialTheme.colorScheme.error)
+                }
+            }
             item(key = "summary") {
-                val containerColor = if (order.status == 0) {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primaryContainer
-                }
-                val contentColor = if (order.status == 0) {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                }
+                val containerColor =
+                    if (order.status == 0) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                val contentColor =
+                    if (order.status == 0) {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = containerColor,
-                        contentColor = contentColor,
-                    ),
+                    colors =
+                        CardDefaults.cardColors(
+                            containerColor = containerColor,
+                            contentColor = contentColor,
+                        ),
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(orderStatusLabel(order.status), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            orderStatusLabel(order.status),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                         Text(
                             text = "¥${formatAmount(order.actualAmount ?: order.tranAmount)}",
                             style = MaterialTheme.typography.headlineMedium,
                         )
                         Text(
-                            text = orderRoomOption(order)?.label
-                                ?: order.abstracts.ifBlank { "宿舍购电" },
+                            text =
+                                orderRoomOption(order)?.label ?: order.abstracts.ifBlank { "宿舍购电" },
                             color = contentColor.copy(alpha = 0.85f),
                         )
                     }
@@ -171,10 +199,7 @@ fun OrderDetailScreen(
                     KeyValueRow("订单号", order.orderId.ifBlank { "—" })
                     KeyValueRow("订单尾号", orderTail(order.orderId))
                     KeyValueRow("应付金额", "¥${formatAmount(order.tranAmount)}")
-                    KeyValueRow(
-                        "实付金额",
-                        order.actualAmount?.let { "¥${formatAmount(it)}" } ?: "—",
-                    )
+                    KeyValueRow("实付金额", order.actualAmount?.let { "¥${formatAmount(it)}" } ?: "—")
                     KeyValueRow("支付方式 ID", order.payId?.toString() ?: "—")
                     KeyValueRow("费用项 ID", order.feeItemId?.toString() ?: "—")
                     KeyValueRow("摘要", order.abstracts.ifBlank { "—" })
@@ -221,7 +246,7 @@ fun OrderDetailScreen(
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
-                    if (cancelBusy) {
+                    if (cancelBusy || loading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
@@ -234,15 +259,14 @@ fun OrderDetailScreen(
                             cancelBusy = true
                             cancelError = ""
                             try {
-                                viewModel.cancelPendingOrder(order.orderId)
+                                viewModel
+                                    .cancelPendingOrder(order.orderId)
                                     .onSuccess {
                                         confirmCancel = false
                                         viewModel.refreshOrders()
                                         onBack()
                                     }
-                                    .onFailure {
-                                        cancelError = it.message ?: "取消订单失败"
-                                    }
+                                    .onFailure { cancelError = it.message ?: "取消订单失败" }
                             } finally {
                                 cancelBusy = false
                             }
@@ -253,10 +277,7 @@ fun OrderDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !cancelBusy,
-                    onClick = { confirmCancel = false },
-                ) {
+                TextButton(enabled = !cancelBusy, onClick = { confirmCancel = false }) {
                     Text("返回")
                 }
             },
@@ -266,13 +287,9 @@ fun OrderDetailScreen(
 
 @Composable
 private fun DetailCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(

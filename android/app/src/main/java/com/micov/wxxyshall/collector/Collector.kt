@@ -1,17 +1,20 @@
 package com.micov.wxxyshall.collector
 
+import androidx.room.withTransaction
 import com.micov.wxxyshall.data.AuthAlertStore
 import com.micov.wxxyshall.data.ReadingRepository
 import com.micov.wxxyshall.data.TargetRepository
+import com.micov.wxxyshall.data.local.AppDatabase
 import com.micov.wxxyshall.data.local.NotificationStateDao
 import com.micov.wxxyshall.data.local.NotificationStateEntity
-import com.micov.wxxyshall.data.remote.SchoolChargeClient
+import com.micov.wxxyshall.data.local.toDomain
+import com.micov.wxxyshall.data.remote.ChargeApi
 import com.micov.wxxyshall.domain.SchoolErrorKind
 import com.micov.wxxyshall.domain.SchoolException
 import com.micov.wxxyshall.domain.SchoolSession
 import com.micov.wxxyshall.notifications.NotificationCoordinator
 import com.micov.wxxyshall.notifications.NotificationEvaluator
-import com.micov.wxxyshall.security.SecureSessionStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 
 data class CollectionResult(
@@ -23,11 +26,13 @@ data class CollectionResult(
 )
 
 class Collector(
+    private val database: AppDatabase,
     private val targetRepository: TargetRepository,
     private val readingRepository: ReadingRepository,
     private val notificationDao: NotificationStateDao,
-    private val sessionStore: SecureSessionStore,
-    private val chargeClientFactory: (SchoolSession) -> SchoolChargeClient,
+    private val loadSession: suspend () -> SchoolSession?,
+    private val invalidateSession: suspend (String) -> Unit,
+    private val chargeClientFactory: (SchoolSession) -> ChargeApi,
     private val notifications: NotificationCoordinator,
     private val authAlertStore: AuthAlertStore,
     private val evaluator: NotificationEvaluator = NotificationEvaluator(),
@@ -63,9 +68,12 @@ class Collector(
         now: Long,
     ): CollectionResult {
         if (targets.isEmpty()) return CollectionResult(0, 0, emptyList())
-        val session = sessionStore.load()
+        val session = loadSession()
         if (session == null || session.isExpired()) {
-            notifyExpiredOnce()
+            if (session != null) {
+                invalidateSession(session.accessToken)
+                notifyExpiredOnce()
+            }
             return CollectionResult(
                 success = 0,
                 failed = targets.size,
@@ -80,41 +88,81 @@ class Collector(
         var authExpired = false
         for (target in targets) {
             try {
-                val snapshot = charge.queryRoomSnapshot(
-                    target.campus,
-                    target.building,
-                    target.room,
-                    target.feeItemId,
-                )
-                val previous = readingRepository.latest(target.key)
-                readingRepository.insert(target, snapshot.reading)
-                evaluator.evaluate(
-                    target = target,
-                    reading = snapshot.reading,
-                    previous = previous,
-                    state = notificationDao.get(target.key) ?: NotificationStateEntity(target.key),
-                )?.let { decision ->
-                    if (notifications.notifyReading(target, snapshot.reading, decision.kind)) {
-                        notificationDao.upsert(decision.nextState)
+                val snapshot =
+                    charge.queryRoomSnapshot(
+                        target.campus,
+                        target.building,
+                        target.room,
+                        target.feeItemId,
+                    )
+                if (loadSession()?.accessToken != session.accessToken) {
+                    return CollectionResult(
+                        success,
+                        failed,
+                        errors + "会话已变化，本轮采集停止",
+                        authExpired = true,
+                    )
+                }
+                database.withTransaction {
+                    // A target deleted while the network request ran must not be resurrected.
+                    val currentTarget = database.targetDao().get(target.key)?.toDomain()
+                    if (currentTarget != null) {
+                        val previous = readingRepository.latest(target.key)
+                        readingRepository.insert(currentTarget, snapshot.reading)
+                        val state =
+                            notificationDao.get(target.key) ?: NotificationStateEntity(target.key)
+                        val balance = snapshot.reading.surplusCharge
+                        if (
+                            balance != null &&
+                                balance > currentTarget.lowBalanceThreshold &&
+                                state.wasLow
+                        ) {
+                            notificationDao.upsert(state.copy(wasLow = false))
+                        }
+                        evaluator.evaluate(currentTarget, snapshot.reading, previous, state)?.let {
+                            decision ->
+                            if (
+                                notifications.notifyReading(
+                                    currentTarget,
+                                    snapshot.reading,
+                                    decision.kind,
+                                )
+                            ) {
+                                notificationDao.upsert(decision.nextState)
+                            }
+                        }
+                        targetRepository.updateNextDue(
+                            target.key,
+                            now + currentTarget.pollIntervalMinutes * 60_000L,
+                        )
                     }
                 }
                 success++
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: SchoolException) {
+                com.micov.wxxyshall.diagnostics.Diagnostics.event(
+                    "collection.target_failed",
+                    com.micov.wxxyshall.diagnostics.diagnosticErrorFields(error) +
+                        ("error_kind" to error.kind.name),
+                )
                 failed++
                 errors += "${target.label}: ${error.message}"
+                targetRepository.updateNextDue(target.key, now)
                 if (error.kind == SchoolErrorKind.AUTH) {
+                    invalidateSession(session.accessToken)
                     authExpired = true
                     notifyExpiredOnce()
                     break
                 }
             } catch (error: Exception) {
+                com.micov.wxxyshall.diagnostics.Diagnostics.event(
+                    "collection.target_failed",
+                    com.micov.wxxyshall.diagnostics.diagnosticErrorFields(error),
+                )
                 failed++
                 errors += "${target.label}: ${error.message.orEmpty()}"
-            } finally {
-                targetRepository.updateNextDue(
-                    target.key,
-                    now + target.pollIntervalMinutes * 60_000L,
-                )
+                targetRepository.updateNextDue(target.key, now)
             }
         }
         if (!authExpired) authAlertStore.reset()
@@ -123,8 +171,7 @@ class Collector(
 
     private fun notifyExpiredOnce() {
         if (authAlertStore.shouldNotifyExpired()) {
-            notifications.notifyAuthExpired()
-            authAlertStore.markExpiredNotified()
+            if (notifications.notifyAuthExpired()) authAlertStore.markExpiredNotified()
         }
     }
 }

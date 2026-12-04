@@ -1,220 +1,241 @@
 package com.micov.wxxyshall.data
 
-import com.micov.wxxyshall.domain.MAX_RECHARGE_AMOUNT
-import com.micov.wxxyshall.domain.MIN_RECHARGE_AMOUNT
-import com.micov.wxxyshall.domain.PasswordMap
-import com.micov.wxxyshall.domain.PaymentMethod
-import com.micov.wxxyshall.domain.PaymentStage
-import com.micov.wxxyshall.domain.PendingPayment
-import com.micov.wxxyshall.domain.RechargeOrder
-import com.micov.wxxyshall.domain.SchoolErrorKind
-import com.micov.wxxyshall.domain.SchoolException
-import com.micov.wxxyshall.domain.SchoolSession
+import com.micov.wxxyshall.data.remote.ChargeApi
+import com.micov.wxxyshall.domain.*
 import com.micov.wxxyshall.domain.Target
-import com.micov.wxxyshall.data.remote.SchoolChargeClient
-import com.micov.wxxyshall.security.SecureSessionStore
-import kotlin.math.abs
+import java.util.UUID
 import kotlin.math.round
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class RechargeRepository(
-    private val sessionStore: SecureSessionStore,
+    private val loadSession: suspend () -> SchoolSession?,
     private val pendingRepository: PendingPaymentRepository,
-    private val chargeClientFactory: (SchoolSession) -> SchoolChargeClient,
+    private val chargeClientFactory: (SchoolSession) -> ChargeApi,
 ) {
-    suspend fun listOrders(status: Int): List<RechargeOrder> =
-        client().listOrders(status)
+    // Covers creation, preparation, submission and cancellation, including callers on different
+    // screens.
+    private val mutex = Mutex()
 
-    suspend fun createOrder(target: Target, amount: Double): PendingPayment {
-        require(amount.isFinite() && amount in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT) {
-            "充值金额必须在 ${MIN_RECHARGE_AMOUNT.toInt()}..${MAX_RECHARGE_AMOUNT.toInt()} 元之间"
-        }
-        val roundedAmount = round(amount * 100) / 100
-        val client = client()
-        val snapshot = client.queryRoomSnapshot(
-            campus = target.campus,
-            building = target.building,
-            room = target.room,
-            feeItemId = target.feeItemId,
-        )
-        val orderId = client.createOrder(target.feeItemId, roundedAmount, snapshot.rawMap)
-        try {
+    suspend fun listOrders(status: Int): List<RechargeOrder> = client().second.listOrders(status)
+
+    suspend fun getOrder(orderId: String): RechargeOrder = client().second.getOrder(orderId).first
+
+    suspend fun createOrder(target: Target, amount: Double): PendingPayment =
+        mutex.withLock {
+            require(amount.isFinite() && amount in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT) {
+                "充值金额必须在 1..500 元之间"
+            }
+            val (session, client) = client()
+            check(pendingRepository.all(session.sno).none { it.targetKey == target.key }) {
+                "该宿舍仍有未处理订单，请先继续支付、取消或核对订单"
+            }
+            val snapshot =
+                client.queryRoomSnapshot(
+                    target.campus,
+                    target.building,
+                    target.room,
+                    target.feeItemId,
+                )
+            val placeholder =
+                PendingPayment(
+                    orderId = "local-${UUID.randomUUID()}",
+                    targetKey = target.key,
+                    roomLabel = target.label,
+                    amount = round(amount * 100) / 100,
+                    method = PaymentMethod(0, "校园卡", "CARDTSM", 0, false),
+                    stage = PaymentStage.UNKNOWN,
+                    expiresAt = System.currentTimeMillis() + PAYMENT_TTL_MILLIS,
+                    ownerAccount = session.sno,
+                    campus = target.campus,
+                    building = target.building,
+                    room = target.room,
+                    campusName = snapshot.campusName,
+                    buildingName = snapshot.buildingName,
+                    roomName = snapshot.roomName,
+                    feeItemId = target.feeItemId,
+                )
+            // Persist before sending: even losing the order-id response must block accidental
+            // duplicate creation.
+            pendingRepository.save(placeholder)
+            val orderId = client.createOrder(target.feeItemId, placeholder.amount, snapshot.rawMap)
+            val known = placeholder.copy(orderId = orderId, stage = PaymentStage.CREATED)
+            withContext(NonCancellable) { pendingRepository.replace(placeholder.orderId, known) }
             val (order, methods) = client.getOrder(orderId)
+            checkOrder(order, known)
+            check(order.status == 0) { "学校订单已不是待支付状态，请核对订单" }
+            known.copy(method = cardMethod(methods), stage = PaymentStage.CREATED).also {
+                pendingRepository.save(it)
+            }
+        }
+
+    suspend fun prepare(orderId: String): PendingPayment =
+        mutex.withLock {
+            val (session, client) = client()
+            val payment = ownedPayment(orderId, session)
+            check(!payment.stage.needsReconciliation()) { "该订单需要先核对支付结果，不能重复提交" }
+            val (order, methods) = client.getOrder(orderId)
+            checkOrder(order, payment)
+            check(order.status == 0) { "订单已不是待支付状态，请核对订单" }
             val method = cardMethod(methods)
-            if (order.status != 0 ||
-                abs(order.tranAmount - roundedAmount) > 0.001 ||
-                !matchesRoom(order, target)
+            val prepared =
+                payment.copy(
+                    method = method,
+                    stage = PaymentStage.PREPARED,
+                    passwordMap = client.getPasswordMap(orderId, method),
+                    expiresAt = System.currentTimeMillis() + PAYMENT_TTL_MILLIS,
+                )
+            pendingRepository.save(prepared.copy(passwordMap = null))
+            prepared
+        }
+
+    suspend fun submit(payment: PendingPayment, passwordIndexes: String): PendingPayment =
+        mutex.withLock {
+            val (session, client) = client()
+            val stored = ownedPayment(payment.orderId, session)
+            check(
+                stored.stage == PaymentStage.PREPARED &&
+                    payment.stage == PaymentStage.PREPARED &&
+                    payment.passwordMap != null
             ) {
-                client.cancelOrder(orderId)
+                "支付凭据已使用或失效，请重新获取安全键盘"
+            }
+            check(
+                stored.expiresAt == payment.expiresAt &&
+                    payment.expiresAt > System.currentTimeMillis()
+            ) {
+                "支付验证已过期"
+            }
+            require(passwordIndexes.matches(Regex("\\d{6}"))) { "请输入六位校园卡密码" }
+            val (order, methods) = client.getOrder(payment.orderId)
+            checkOrder(order, stored)
+            check(order.status == 0 && cardMethod(methods).payId == payment.method.payId) {
+                "订单或支付方式已变化"
+            }
+            pendingRepository.save(stored.copy(stage = PaymentStage.SUBMITTING))
+            try {
+                client.submitPassword(
+                    payment.orderId,
+                    payment.method,
+                    passwordIndexes,
+                    payment.passwordMap.uuid,
+                )
+                payment.copy(stage = PaymentStage.SUBMITTED, passwordMap = null).also {
+                    withContext(NonCancellable) { pendingRepository.save(it) }
+                }
+            } catch (error: Exception) {
+                withContext(NonCancellable) {
+                    pendingRepository.save(stored.copy(stage = PaymentStage.UNKNOWN))
+                }
+                if (error is CancellationException) throw error
+                if (error is SchoolException && error.kind == SchoolErrorKind.AUTH) throw error
                 throw SchoolException(
-                    SchoolErrorKind.BAD_RESPONSE,
-                    "学校返回的订单房间或金额不一致，订单已取消",
+                    SchoolErrorKind.PAYMENT_UNKNOWN,
+                    "支付结果待确认，请核对订单，不要重复提交",
+                    error,
                 )
             }
-            val payment = PendingPayment(
-                orderId = orderId,
-                targetKey = target.key,
-                roomLabel = target.label,
-                amount = roundedAmount,
-                method = method,
-                stage = PaymentStage.CREATED,
-                expiresAt = System.currentTimeMillis() + PAYMENT_TTL_MILLIS,
-            )
-            pendingRepository.save(payment)
-            return payment
-        } catch (error: Exception) {
-            runCatching { client.cancelOrder(orderId) }
-            throw error
         }
-    }
 
-    suspend fun prepare(orderId: String): PendingPayment {
-        val payment = pendingRepository.get(orderId)
-            ?: throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "支付状态已失效")
-        if (payment.expiresAt <= System.currentTimeMillis()) {
+    /**
+     * Query only; a pending server result is not proof that a delayed payment cannot still settle.
+     */
+    suspend fun reconcile(orderId: String, schoolOrderId: String = ""): String =
+        mutex.withLock {
+            val (session, client) = client()
+            var payment = ownedPayment(orderId, session)
+            if (orderId.startsWith("local-")) {
+                val candidates =
+                    if (schoolOrderId.isNotBlank())
+                        listOf(client.getOrder(schoolOrderId.trim()).first)
+                    else client.listOrders(0) + client.listOrders(1)
+                val matches =
+                    candidates
+                        .filter { candidate ->
+                            val time =
+                                parseOrderDateMillis(
+                                    candidate.commitDate,
+                                    java.time.ZoneId.of("Asia/Shanghai"),
+                                )
+                            matchesPaymentOrder(
+                                candidate,
+                                payment.copy(orderId = candidate.orderId),
+                            ) &&
+                                time != null &&
+                                time in
+                                    (payment.createdAt - 60_000)..(payment.createdAt + 5 * 60_000)
+                        }
+                        .distinctBy { it.orderId }
+                check(matches.size == 1) { "未找到唯一匹配订单，请在学校订单中核实并填写订单号；不要重新充值" }
+                val adopted =
+                    payment.copy(orderId = matches.single().orderId, stage = PaymentStage.CREATED)
+                withContext(NonCancellable) { pendingRepository.replace(orderId, adopted) }
+                payment = adopted
+            }
+            val (order, methods) = client.getOrder(payment.orderId)
+            checkOrder(order, payment)
+            when (order.status) {
+                1 -> {
+                    pendingRepository.delete(payment.orderId)
+                    "学校已确认支付成功，请稍后刷新余额"
+                }
+                0 -> {
+                    if (!payment.stage.needsReconciliation()) {
+                        pendingRepository.save(
+                            payment.copy(stage = PaymentStage.CREATED, method = cardMethod(methods))
+                        )
+                    }
+                    "学校仍显示待支付；若曾提交支付，请稍后再次核对，不要重复提交"
+                }
+                else -> {
+                    throw SchoolException(
+                        SchoolErrorKind.BAD_RESPONSE,
+                        "学校返回未识别状态 ${order.status}，已保留本地记录，请通过学校核实",
+                    )
+                }
+            }
+        }
+
+    suspend fun cancel(orderId: String) = cancelPendingOrder(orderId)
+
+    suspend fun cancelPendingOrder(orderId: String): Unit =
+        mutex.withLock {
+            val (session, client) = client()
+            val local = pendingRepository.get(orderId)
+            if (local != null) {
+                check(local.ownerAccount == session.sno) { "订单不属于当前账号" }
+                check(!local.stage.needsReconciliation()) { "支付结果尚未确认，不能直接取消" }
+            }
+            val (order, _) = client.getOrder(orderId)
+            check(order.status == 0) { "只能取消待支付订单" }
+            if (local != null) checkOrder(order, local)
+            client.cancelOrder(orderId)
             pendingRepository.delete(orderId)
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "支付状态已过期，请重新发起充值")
         }
-        if (payment.stage == PaymentStage.SUBMITTING ||
-            payment.stage == PaymentStage.SUBMITTED ||
-            payment.stage == PaymentStage.UNKNOWN
-        ) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "订单已提交，不能再获取支付键盘")
+
+    private suspend fun ownedPayment(orderId: String, session: SchoolSession): PendingPayment {
+        val payment = pendingRepository.get(orderId) ?: error("本地订单状态不存在")
+        check(payment.ownerAccount.isNotBlank() && payment.ownerAccount == session.sno) {
+            "订单不属于当前账号"
         }
-        val client = client()
-        val (order, methods) = client.getOrder(orderId)
-        val method = cardMethod(methods)
-        if (order.status != 0 || abs(order.tranAmount - payment.amount) > 0.001 ||
-            method.payId != payment.method.payId
-        ) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "订单状态或支付方式已变化")
-        }
-        val passwordMap = client.getPasswordMap(orderId, method)
-        val prepared = payment.copy(
-            method = method,
-            stage = PaymentStage.PREPARED,
-            passwordMap = passwordMap,
-            expiresAt = System.currentTimeMillis() + PAYMENT_TTL_MILLIS,
-        )
-        pendingRepository.save(prepared.copy(passwordMap = null))
-        return prepared
+        return payment
     }
 
-    suspend fun submit(payment: PendingPayment, passwordIndexes: String): PendingPayment {
-        if (payment.stage != PaymentStage.PREPARED || payment.passwordMap == null) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "请先获取支付安全键盘")
-        }
-        if (!passwordIndexes.matches(Regex("\\d{6}"))) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "请输入六位校园卡密码")
-        }
-        if (payment.expiresAt <= System.currentTimeMillis()) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "支付验证已过期，请重新获取安全键盘")
-        }
-        pendingRepository.save(payment.copy(stage = PaymentStage.SUBMITTING, passwordMap = null))
-        val client = client()
-        return try {
-            val (order, _) = client.getOrder(payment.orderId)
-            if (order.status != 0) {
-                throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "订单已不是待支付状态")
-            }
-            client.submitPassword(
-                orderId = payment.orderId,
-                method = payment.method,
-                passwordIndexes = passwordIndexes,
-                uuid = payment.passwordMap.uuid,
-            )
-            val submitted = payment.copy(
-                stage = PaymentStage.SUBMITTED,
-                passwordMap = null,
-            )
-            pendingRepository.save(submitted)
-            submitted
-        } catch (error: Exception) {
-            val unknown = payment.copy(
-                stage = PaymentStage.UNKNOWN,
-                passwordMap = null,
-            )
-            pendingRepository.save(unknown)
-            throw when (error) {
-                is SchoolException -> SchoolException(
-                    SchoolErrorKind.PAYMENT_UNKNOWN,
-                    "${error.message}。支付结果可能尚未确认，请先核对订单，不要重复提交。",
-                    error,
-                )
-                else -> SchoolException(
-                    SchoolErrorKind.PAYMENT_UNKNOWN,
-                    "支付结果可能尚未确认，请先核对订单，不要重复提交。",
-                    error,
-                )
-            }
-        }
+    private suspend fun client(): Pair<SchoolSession, ChargeApi> {
+        val session = loadSession() ?: throw SchoolException(SchoolErrorKind.AUTH, "请先登录学校账号")
+        if (session.isExpired()) throw SchoolException(SchoolErrorKind.AUTH, "学校登录已过期，请重新登录")
+        return session to chargeClientFactory(session)
     }
 
-    suspend fun cancel(orderId: String) {
-        val payment = pendingRepository.get(orderId)
-            ?: throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "待支付订单不存在")
-        if (payment.stage == PaymentStage.SUBMITTING ||
-            payment.stage == PaymentStage.SUBMITTED ||
-            payment.stage == PaymentStage.UNKNOWN
-        ) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "当前订单不能直接取消")
-        }
-        val client = client()
-        val (order, _) = client.getOrder(orderId)
-        if (order.status != 0) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "只能取消待支付订单")
-        }
-        client.cancelOrder(orderId)
-        pendingRepository.delete(orderId)
-    }
-
-    suspend fun cancelPendingOrder(orderId: String) {
-        val localPayment = pendingRepository.get(orderId)
-        if (localPayment != null &&
-            localPayment.stage in setOf(
-                PaymentStage.SUBMITTING,
-                PaymentStage.SUBMITTED,
-                PaymentStage.UNKNOWN,
-            )
-        ) {
-            throw SchoolException(
-                SchoolErrorKind.BAD_RESPONSE,
-                "该订单支付结果可能已经提交，不能直接取消",
-            )
-        }
-        val client = client()
-        val (order, _) = client.getOrder(orderId)
-        if (order.status != 0) {
-            throw SchoolException(SchoolErrorKind.BAD_RESPONSE, "只能取消待支付订单")
-        }
-        client.cancelOrder(orderId)
-        pendingRepository.delete(orderId)
-    }
-
-    private suspend fun client(): SchoolChargeClient {
-        val session = sessionStore.load()
-            ?: throw SchoolException(SchoolErrorKind.AUTH, "请先登录学校账号")
-        if (session.isExpired()) {
-            throw SchoolException(SchoolErrorKind.AUTH, "学校登录已过期，请重新登录")
-        }
-        return chargeClientFactory(session)
+    private fun checkOrder(order: RechargeOrder, payment: PendingPayment) {
+        check(matchesPaymentOrder(order, payment)) { "学校订单的房间、金额或收费项目不一致，已阻止支付，请核对订单" }
     }
 
     private fun cardMethod(methods: List<PaymentMethod>): PaymentMethod =
-        methods.firstOrNull { it.code == "CARDTSM" && it.payId > 0 }
-            ?: throw SchoolException(
-                SchoolErrorKind.BAD_RESPONSE,
-                "当前订单没有校园卡余额支付方式",
-            )
-
-    private fun matchesRoom(order: RechargeOrder, target: Target): Boolean {
-        val room = order.room ?: return false
-        return room.roomId == target.room ||
-            room.room == target.room ||
-            (room.campus == target.campus &&
-                room.building == target.building &&
-                room.room == target.room) ||
-            order.abstracts.contains(target.room)
-    }
+        methods.firstOrNull { it.code == "CARDTSM" && it.payId > 0 } ?: error("当前订单没有校园卡余额支付方式")
 
     private companion object {
         const val PAYMENT_TTL_MILLIS = 30 * 60 * 1000L

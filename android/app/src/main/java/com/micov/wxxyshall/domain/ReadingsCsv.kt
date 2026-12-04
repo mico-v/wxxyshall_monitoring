@@ -30,6 +30,22 @@ fun csvEscape(value: String): String {
 }
 
 private fun formatExportTime(epochSeconds: Long): String =
-    Instant.ofEpochSecond(epochSeconds)
-        .atZone(ZoneId.systemDefault())
-        .format(exportFormatter)
+    Instant.ofEpochSecond(epochSeconds).atZone(ZoneId.systemDefault()).format(exportFormatter)
+
+fun writeReadingsCsvHeader(writer: java.io.Writer, showKeys: List<String>) {
+    writer.appendLine(
+        (listOf("时间", "剩余电量", "电表总用电量") + showKeys).joinToString(",", transform = ::csvEscape)
+    )
+}
+
+fun writeReadingsCsvRows(writer: java.io.Writer, readings: List<Reading>, showKeys: List<String>) {
+    readings.forEach { reading ->
+        val cells =
+            listOf(
+                formatExportTime(reading.epoch),
+                reading.surplusCharge?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
+                reading.totalUsage?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
+            ) + showKeys.map { reading.show[it].orEmpty() }
+        writer.appendLine(cells.joinToString(",", transform = ::csvEscape))
+    }
+}

@@ -122,7 +122,10 @@ jobs:
           cache-read-only: false
       - name: 测试与 Lint
         working-directory: android
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebugAndroidTest
+        run: |
+          ./gradlew testDebugUnitTest lintDebug assembleDebugAndroidTest
+          python3 tools/check_database_sql.py
+          git diff --exit-code -- app/schemas
       - name: 构建 Debug APK
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         working-directory: android
@@ -175,6 +178,13 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           mkdir -p ../dist
           cp "$APK" ../dist/elec-android.apk
+      - name: Preserve release stack retrace mapping
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk

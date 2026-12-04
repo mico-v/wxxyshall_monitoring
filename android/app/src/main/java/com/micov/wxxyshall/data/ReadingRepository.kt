@@ -12,18 +12,17 @@ import com.micov.wxxyshall.domain.Reading
 import com.micov.wxxyshall.domain.ReadingSort
 import com.micov.wxxyshall.domain.ReadingTableSummary
 import com.micov.wxxyshall.domain.Target
-import com.micov.wxxyshall.domain.buildReadingsCsv
+import java.io.File
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-class ReadingRepository(
-    private val dao: ReadingDao,
-    private val json: Json = Json,
-) {
+class ReadingRepository(private val dao: ReadingDao, private val json: Json = Json) {
     fun observe(targetKey: String): Flow<List<Reading>> =
         dao.observeByTarget(targetKey)
             .map { rows -> rows.map { it.toDomain() } }
@@ -31,7 +30,12 @@ class ReadingRepository(
 
     fun observeLite(targetKey: String): Flow<List<Reading>> =
         dao.observeByTarget(targetKey)
-            .map { rows -> rows.map { it.toLiteDomain() } }
+            .map { rows -> rows.map { it.toDomain() } }
+            .flowOn(Dispatchers.Default)
+
+    fun chart(targetKey: String, days: Int): Flow<List<Reading>> =
+        dao.observeChart(targetKey, cutoffEpoch(days))
+            .map { rows -> rows.map { it.toDomain() } }
             .flowOn(Dispatchers.Default)
 
     fun observeLatest(): Flow<Map<String, Reading>> =
@@ -39,26 +43,24 @@ class ReadingRepository(
             .map { rows -> rows.associate { it.targetKey to it.toLiteDomain() } }
             .flowOn(Dispatchers.Default)
 
-    fun paged(
-        targetKey: String,
-        days: Int,
-        sort: ReadingSort,
-    ): Flow<PagingData<Reading>> {
+    fun paged(targetKey: String, days: Int, sort: ReadingSort): Flow<PagingData<Reading>> {
         val cutoff = cutoffEpoch(days)
         return Pager(
-            config = PagingConfig(
-                pageSize = 50,
-                initialLoadSize = 100,
-                prefetchDistance = 20,
-                enablePlaceholders = false,
-            ),
-            pagingSourceFactory = {
-                when (sort) {
-                    ReadingSort.NEWEST -> dao.pagingNewest(targetKey, cutoff)
-                    ReadingSort.OLDEST -> dao.pagingOldest(targetKey, cutoff)
-                }
-            },
-        ).flow
+                config =
+                    PagingConfig(
+                        pageSize = 50,
+                        initialLoadSize = 100,
+                        prefetchDistance = 20,
+                        enablePlaceholders = false,
+                    ),
+                pagingSourceFactory = {
+                    when (sort) {
+                        ReadingSort.NEWEST -> dao.pagingNewest(targetKey, cutoff)
+                        ReadingSort.OLDEST -> dao.pagingOldest(targetKey, cutoff)
+                    }
+                },
+            )
+            .flow
             .map { data -> data.map { it.toDomain() } }
             .flowOn(Dispatchers.Default)
     }
@@ -76,9 +78,34 @@ class ReadingRepository(
         }
     }
 
-    suspend fun exportCsv(targetKey: String, days: Int): String {
-        val rows = dao.exportRows(targetKey, cutoffEpoch(days)).map { it.toDomain() }
-        return buildReadingsCsv(rows)
+    suspend fun exportCsv(targetKey: String, days: Int, file: File) {
+        val cutoff = cutoffEpoch(days)
+        val maxId = dao.maxId(targetKey)
+        suspend fun scan(consume: (List<Reading>) -> Unit) {
+            var epoch = Long.MIN_VALUE
+            var id = 0L
+            while (true) {
+                coroutineContext.ensureActive()
+                val batch = dao.exportBatch(targetKey, cutoff, maxId, epoch, id)
+                if (batch.isEmpty()) break
+                consume(batch.map { it.toDomain() })
+                epoch = batch.last().epoch
+                id = batch.last().id
+            }
+        }
+        val showKeys = sortedSetOf<String>()
+        scan { rows -> rows.forEach { showKeys.addAll(it.show.keys) } }
+        try {
+            file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                com.micov.wxxyshall.domain.writeReadingsCsvHeader(writer, showKeys.toList())
+                scan { rows ->
+                    com.micov.wxxyshall.domain.writeReadingsCsvRows(writer, rows, showKeys.toList())
+                }
+            }
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
     }
 
     suspend fun latest(targetKey: String): Reading? = dao.latest(targetKey)?.toDomain()
@@ -96,7 +123,7 @@ class ReadingRepository(
                 totalUsage = reading.totalUsage,
                 showJson = json.encodeToString(reading.show),
                 rawJson = json.encodeToString(reading.raw),
-            ),
+            )
         )
         return reading
     }

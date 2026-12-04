@@ -44,8 +44,7 @@ data class SchoolSession(
     ): Boolean = expiresIn > 0 && expiresAtSeconds() - bufferSeconds <= nowSeconds
 }
 
-@Serializable
-data class Option(val value: String, val name: String)
+@Serializable data class Option(val value: String, val name: String)
 
 data class Reading(
     val surplusCharge: Double?,
@@ -130,6 +129,15 @@ data class PendingPayment(
     val stage: PaymentStage,
     val expiresAt: Long,
     val passwordMap: PasswordMap? = null,
+    val campusName: String = "",
+    val buildingName: String = "",
+    val roomName: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val ownerAccount: String = "",
+    val campus: String = "",
+    val building: String = "",
+    val room: String = "",
+    val feeItemId: Int = DEFAULT_FEE_ITEM_ID,
 )
 
 enum class NotificationMode(val wireValue: String) {
@@ -159,8 +167,7 @@ data class Target(
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     companion object {
-        fun key(campus: String, building: String, room: String): String =
-            "$campus|$building|$room"
+        fun key(campus: String, building: String, room: String): String = "$campus|$building|$room"
     }
 }
 

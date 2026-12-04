@@ -7,7 +7,8 @@ class WxxyshallApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.micov.wxxyshall.diagnostics.Diagnostics.initialize(this)
         container.createNotificationChannels()
-        container.scheduler.schedule()
+        // Periodic work is registered after login and persisted by WorkManager across restarts.
     }
 }

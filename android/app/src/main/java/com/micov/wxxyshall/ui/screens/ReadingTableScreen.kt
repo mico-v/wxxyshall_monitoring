@@ -73,22 +73,12 @@ import com.micov.wxxyshall.ui.components.formatFullDateTime
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-private val DAY_FILTERS = listOf(
-    1 to "1天",
-    3 to "3天",
-    7 to "7天",
-    30 to "30天",
-    90 to "90天",
-    0 to "全部",
-)
+private val DAY_FILTERS =
+    listOf(1 to "1天", 3 to "3天", 7 to "7天", 30 to "30天", 90 to "90天", 0 to "全部")
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ReadingTableScreen(
-    viewModel: AppViewModel,
-    target: Target?,
-    onBack: () -> Unit,
-) {
+fun ReadingTableScreen(viewModel: AppViewModel, target: Target?, onBack: () -> Unit) {
     if (target == null) {
         Scaffold(topBar = { PageTopBar("历史数据", onBack) }) { padding ->
             EmptyBlock("找不到该宿舍", Modifier.padding(padding))
@@ -105,33 +95,38 @@ fun ReadingTableScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
-    val pagingData = remember(target.key, days, sort) {
-        viewModel.pagedReadings(target.key, days, sort)
-    }
+    val pagingData =
+        remember(target.key, days, sort) { viewModel.pagedReadings(target.key, days, sort) }
     val readings = pagingData.collectAsLazyPagingItems()
-    val summaryFlow = remember(target.key, days) {
-        viewModel.readingSummary(target.key, days)
-    }
-    val summary by summaryFlow.collectAsStateWithLifecycle(
-        initialValue = ReadingTableSummary(0, null, null, null, null),
-    )
+    val summaryFlow = remember(target.key, days) { viewModel.readingSummary(target.key, days) }
+    val summary by
+        summaryFlow.collectAsStateWithLifecycle(
+            initialValue = ReadingTableSummary(0, null, null, null, null)
+        )
 
     fun export() {
         if (exporting) return
         scope.launch {
             exporting = true
             runCatching { viewModel.exportReadingsCsv(target.key, days) }
-                .onSuccess { csv ->
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/csv"
-                        putExtra(Intent.EXTRA_SUBJECT, "${target.label} 电费数据")
-                        putExtra(Intent.EXTRA_TEXT, csv)
-                    }
+                .onSuccess { file ->
+                    val uri =
+                        androidx.core.content.FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.files",
+                            file,
+                        )
+                    val intent =
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_SUBJECT, "${target.label} 电费数据")
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = android.content.ClipData.newRawUri("电费历史", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
                     context.startActivity(Intent.createChooser(intent, "导出数据表"))
                 }
-                .onFailure {
-                    snackbar.showSnackbar(it.message ?: "导出失败")
-                }
+                .onFailure { snackbar.showSnackbar(it.message ?: "导出失败") }
             exporting = false
         }
     }
@@ -151,34 +146,28 @@ fun ReadingTableScreen(
                 )
                 if (exporting || readings.loadState.refresh is LoadState.Loading) {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
+                        modifier =
+                            Modifier.fillMaxWidth().semantics {
                                 contentDescription = if (exporting) "正在导出 CSV" else "正在加载历史数据"
-                            },
+                            }
                     )
                 }
             }
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize().padding(padding),
             state = listState,
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item(key = "table-meta", contentType = "header") {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -207,29 +196,26 @@ fun ReadingTableScreen(
                         sort = sort,
                         onDays = { days = it },
                         onSort = {
-                            sort = if (sort == ReadingSort.NEWEST) {
-                                ReadingSort.OLDEST
-                            } else {
-                                ReadingSort.NEWEST
-                            }
+                            sort =
+                                if (sort == ReadingSort.NEWEST) {
+                                    ReadingSort.OLDEST
+                                } else {
+                                    ReadingSort.NEWEST
+                                }
                         },
                     )
                     SummaryBand(summary)
                 }
             }
 
-            stickyHeader(key = "table-header", contentType = "sticky-header") {
-                TableHeader()
-            }
+            stickyHeader(key = "table-header", contentType = "sticky-header") { TableHeader() }
 
             when {
                 readings.loadState.refresh is LoadState.Loading && readings.itemCount == 0 -> {
                     item(key = "loading", contentType = "loading") {
                         Text(
                             text = "正在加载历史数据…",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(32.dp),
+                            modifier = Modifier.fillMaxWidth().padding(32.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -237,27 +223,22 @@ fun ReadingTableScreen(
                 readings.loadState.refresh is LoadState.Error -> {
                     item(key = "error", contentType = "error") {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(32.dp),
+                            modifier = Modifier.fillMaxWidth().padding(32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = (readings.loadState.refresh as LoadState.Error).error.message
-                                    ?: "数据加载失败",
+                                text =
+                                    (readings.loadState.refresh as LoadState.Error).error.message
+                                        ?: "数据加载失败",
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
-                            TextButton(onClick = { readings.retry() }) {
-                                Text("重试")
-                            }
+                            TextButton(onClick = { readings.retry() }) { Text("重试") }
                         }
                     }
                 }
                 readings.itemCount == 0 -> {
-                    item(key = "empty", contentType = "empty") {
-                        EmptyBlock("当前范围内暂无读数")
-                    }
+                    item(key = "empty", contentType = "empty") { EmptyBlock("当前范围内暂无读数") }
                 }
                 else -> {
                     items(
@@ -267,9 +248,10 @@ fun ReadingTableScreen(
                     ) { index ->
                         val reading = readings[index] ?: return@items
                         val adjacentIndex = if (sort == ReadingSort.NEWEST) index + 1 else index - 1
-                        val adjacent = adjacentIndex
-                            .takeIf { it in 0 until readings.itemCount }
-                            ?.let { readings.peek(it) }
+                        val adjacent =
+                            adjacentIndex
+                                .takeIf { it in 0 until readings.itemCount }
+                                ?.let { readings.peek(it) }
                         TableReadingRow(
                             index = index,
                             reading = reading,
@@ -290,15 +272,10 @@ fun ReadingTableScreen(
             if (readings.loadState.append is LoadState.Loading) {
                 item(key = "append-loading", contentType = "append-loading") {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 12.dp,
-                                bottom = 20.dp,
-                            )
-                            .semantics { contentDescription = "正在加载更多历史数据" },
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp)
+                                .semantics { contentDescription = "正在加载更多历史数据" }
                     )
                 }
             }
@@ -307,16 +284,9 @@ fun ReadingTableScreen(
 }
 
 @Composable
-private fun RangeFilters(
-    days: Int,
-    sort: ReadingSort,
-    onDays: (Int) -> Unit,
-    onSort: () -> Unit,
-) {
+private fun RangeFilters(days: Int, sort: ReadingSort, onDays: (Int) -> Unit, onSort: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DAY_FILTERS.forEach { (value, label) ->
@@ -329,11 +299,7 @@ private fun RangeFilters(
         FilterChip(
             selected = true,
             onClick = onSort,
-            label = {
-                Text(
-                    if (sort == ReadingSort.NEWEST) "最新在前" else "最早在前",
-                )
-            },
+            label = { Text(if (sort == ReadingSort.NEWEST) "最新在前" else "最早在前") },
         )
     }
 }
@@ -345,9 +311,7 @@ private fun SummaryBand(summary: ReadingTableSummary) {
         shape = MaterialTheme.shapes.small,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             SummaryMetric("记录数", summary.sampleCount.toString(), Modifier.weight(1f))
@@ -373,9 +337,7 @@ private fun SummaryBand(summary: ReadingTableSummary) {
 @Composable
 private fun SummaryMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier
-            .padding(horizontal = 6.dp)
-            .semantics(mergeDescendants = true) {},
+        modifier = modifier.padding(horizontal = 6.dp).semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -404,9 +366,7 @@ private fun TableHeader() {
     ) {
         Column {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 HeaderCell("时间", 1.45f)
@@ -445,25 +405,30 @@ private fun TableReadingRow(
     onClick: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    val delta = if (adjacent?.surplusCharge != null && reading.surplusCharge != null) {
-        reading.surplusCharge - adjacent.surplusCharge
-    } else {
-        null
-    }
-    val deltaText = delta?.let {
-        val prefix = if (it > 0) "+" else ""
-        "$prefix${String.format(Locale.US, "%.2f", it)}"
-    } ?: "—"
-    val deltaColor = when {
-        delta == null || kotlin.math.abs(delta) < 0.005 -> MaterialTheme.colorScheme.onSurfaceVariant
-        delta > 0 -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.error
-    }
-    val background = if (index % 2 == 0) {
-        MaterialTheme.colorScheme.surface
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
-    }
+    val delta =
+        if (adjacent?.surplusCharge != null && reading.surplusCharge != null) {
+            reading.surplusCharge - adjacent.surplusCharge
+        } else {
+            null
+        }
+    val deltaText =
+        delta?.let {
+            val prefix = if (it > 0) "+" else ""
+            "$prefix${String.format(Locale.US, "%.2f", it)}"
+        } ?: "—"
+    val deltaColor =
+        when {
+            delta == null || kotlin.math.abs(delta) < 0.005 ->
+                MaterialTheme.colorScheme.onSurfaceVariant
+            delta > 0 -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.error
+        }
+    val background =
+        if (index % 2 == 0) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+        }
     val rowDescription = buildString {
         append("时间 ${formatFullDateTime(reading.epoch)}，")
         append("余额 ${formatBalance(reading.surplusCharge)} 千瓦时，")
@@ -471,24 +436,16 @@ private fun TableReadingRow(
         append("较上次变化 $deltaText")
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(background)
-            .animateContentSize(),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().background(background).animateContentSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    onClickLabel = if (expanded) "收起详情" else "展开详情",
-                    onClick = onClick,
-                )
-                .semantics(mergeDescendants = true) {
-                    stateDescription = if (expanded) "已展开" else "已收起"
-                    contentDescription = rowDescription
-                }
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = if (expanded) "收起详情" else "展开详情", onClick = onClick)
+                    .semantics(mergeDescendants = true) {
+                        stateDescription = if (expanded) "已展开" else "已收起"
+                        contentDescription = rowDescription
+                    }
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BodyCell(shortTime(reading.epoch), 1.45f)
@@ -524,10 +481,10 @@ private fun RowScope.BodyCell(
 @Composable
 private fun ExpandedReadingDetails(reading: Reading, onCopy: () -> Unit) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
@@ -537,9 +494,7 @@ private fun ExpandedReadingDetails(reading: Reading, onCopy: () -> Unit) {
         )
         reading.show.forEach { (label, value) ->
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics(mergeDescendants = true) {},
+                modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
@@ -550,19 +505,13 @@ private fun ExpandedReadingDetails(reading: Reading, onCopy: () -> Unit) {
                 Text(text = value, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(onClick = onCopy) {
-                Text("复制本行")
-            }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onCopy) { Text("复制本行") }
         }
     }
 }
 
-private fun shortTime(epochSeconds: Long): String =
-    formatFullDateTime(epochSeconds).drop(5)
+private fun shortTime(epochSeconds: Long): String = formatFullDateTime(epochSeconds).drop(5)
 
 private fun Reading.toClipboardText(): String = buildString {
     append(formatFullDateTime(epoch))
