@@ -6,6 +6,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.micov.wxxyshall.WxxyshallApp
+import com.micov.wxxyshall.data.cache.CachedOptions
+import com.micov.wxxyshall.data.cache.SchoolDisplaySnapshot
+import com.micov.wxxyshall.data.cache.SchoolOptionKeys
+import com.micov.wxxyshall.data.cache.mergeSchoolOrders
 import com.micov.wxxyshall.domain.Option
 import com.micov.wxxyshall.domain.PendingPayment
 import com.micov.wxxyshall.domain.Reading
@@ -30,6 +34,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class OrdersUiState(
@@ -78,17 +84,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val orderCache = mutableMapOf<Int, List<RechargeOrder>>()
     private val orderLoadedAt = mutableMapOf<Int, Long>()
     private var ordersJob: Job? = null
+    private val validatedOrderStatuses = mutableSetOf<Int>()
+    private val _optionSnapshots = MutableStateFlow<Map<String, CachedOptions>>(emptyMap())
+    val optionSnapshots = _optionSnapshots.asStateFlow()
+    private val optionLocks = mutableMapOf<String, Mutex>()
+    private val recentFlows = mutableMapOf<String, StateFlow<List<Reading>>>()
+    private val chartFlows = mutableMapOf<Pair<String, Int>, StateFlow<List<Reading>>>()
+    private val summaryFlows = mutableMapOf<Pair<String, Int>, StateFlow<ReadingTableSummary>>()
 
     val targets: StateFlow<List<Target>> =
         container.targetRepository.targets.stateIn(
             viewModelScope,
-            SharingStarted.WhileSubscribed(5_000),
+            SharingStarted.Eagerly,
             emptyList(),
         )
     val latestReadings: StateFlow<Map<String, Reading>> =
         container.readingRepository
             .observeLatest()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val pendingPayments: StateFlow<List<PendingPayment>> =
         session
             .flatMapLatest { current ->
@@ -104,6 +117,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (next?.accessToken != previous?.accessToken) {
                     _preparedPayment.value = null
                     clearOrdersCache()
+                    _optionSnapshots.value = emptyMap()
+                    if (next != null && next.sno.isNotBlank()) {
+                        val saved = container.schoolDisplayCache.read(next.sno)
+                        restoreDisplayCache(saved)
+                    }
                     if (previous != null && next == null && !explicitLogout) {
                         _loginRequired.value = false
                         _message.value = "登录已失效，仍可离线查看历史，请到设置重新登录"
@@ -175,12 +193,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         com.micov.wxxyshall.diagnostics.Diagnostics.event("session.logout")
         viewModelScope.launch {
             explicitLogout = true
+            val account = _session.value?.sno
+            clearOrdersCache()
+            _optionSnapshots.value = emptyMap()
+            _session.value = null
             container.scheduler.cancelAll()
             container.logoutAndClear()
+            var cacheClearFailed = false
+            if (!account.isNullOrBlank()) {
+                try {
+                    container.schoolDisplayCache.clear(account)
+                } catch (_: java.io.IOException) {
+                    cacheClearFailed = true
+                }
+            }
             _loginRequired.value = true
             _preparedPayment.value = null
             _session.value = null
-            _message.value = null
+            _message.value = if (cacheClearFailed) "登录已退出，订单缓存清理失败，可清除应用数据移除" else null
             clearOrdersCache()
         }
     }
@@ -194,17 +224,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _message.value = null
     }
 
-    fun readings(targetKey: String): Flow<List<Reading>> =
-        container.readingRepository.observeLite(targetKey)
+    fun readings(targetKey: String): StateFlow<List<Reading>> =
+        recentFlows.getOrPut(targetKey) {
+            container.readingRepository
+                .observeLite(targetKey)
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+        }
 
     fun pagedReadings(targetKey: String, days: Int, sort: ReadingSort): Flow<PagingData<Reading>> =
         container.readingRepository.paged(targetKey, days, sort).cachedIn(viewModelScope)
 
-    fun readingSummary(targetKey: String, days: Int): Flow<ReadingTableSummary> =
-        container.readingRepository.summary(targetKey, days)
+    fun readingSummary(targetKey: String, days: Int): StateFlow<ReadingTableSummary> =
+        summaryFlows.getOrPut(targetKey to days) {
+            container.readingRepository
+                .summary(targetKey, days)
+                .stateIn(
+                    viewModelScope,
+                    SharingStarted.WhileSubscribed(30_000),
+                    ReadingTableSummary(0, null, null, null, null),
+                )
+        }
 
-    fun chartReadings(targetKey: String, days: Int): Flow<List<Reading>> =
-        container.readingRepository.chart(targetKey, days)
+    fun chartReadings(targetKey: String, days: Int): StateFlow<List<Reading>> =
+        chartFlows.getOrPut(targetKey to days) {
+            container.readingRepository
+                .chart(targetKey, days)
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+        }
 
     suspend fun exportReadingsCsv(targetKey: String, days: Int): java.io.File =
         withContext(Dispatchers.IO) {
@@ -218,18 +264,81 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             file
         }
 
-    suspend fun loadCampuses(): Result<List<Option>> =
-        schoolCall("options.campuses") { container.chargeClient(requireSession()).listCampuses() }
-
-    suspend fun loadBuildings(campus: String): Result<List<Option>> =
-        schoolCall("options.buildings") {
-            container.chargeClient(requireSession()).listBuildings(campus)
+    suspend fun loadCampuses(force: Boolean = false): Result<List<Option>> =
+        loadOptions(SchoolOptionKeys.CAMPUSES, force) {
+            container.chargeClient(requireSession()).let { client ->
+                if (force) client.clearOptionCache()
+                client.listCampuses()
+            }
         }
 
-    suspend fun loadRooms(campus: String, building: String): Result<List<Option>> =
-        schoolCall("options.rooms") {
-            container.chargeClient(requireSession()).listRooms(campus, building)
+    suspend fun loadBuildings(campus: String, force: Boolean = false): Result<List<Option>> =
+        loadOptions(SchoolOptionKeys.buildings(campus), force) {
+            container.chargeClient(requireSession()).let { client ->
+                if (force) client.clearOptionCache()
+                client.listBuildings(campus)
+            }
         }
+
+    suspend fun loadRooms(
+        campus: String,
+        building: String,
+        force: Boolean = false,
+    ): Result<List<Option>> =
+        loadOptions(SchoolOptionKeys.rooms(campus, building), force) {
+            container.chargeClient(requireSession()).let { client ->
+                if (force) client.clearOptionCache()
+                client.listRooms(campus, building)
+            }
+        }
+
+    private suspend fun loadOptions(
+        key: String,
+        force: Boolean,
+        fetch: suspend () -> List<Option>,
+    ): Result<List<Option>> {
+        val lock = optionLocks.getOrPut(key) { Mutex() }
+        return lock.withLock {
+            val session =
+                _session.value ?: return@withLock Result.failure(IllegalStateException("请先登录学校账号"))
+            val cached = _optionSnapshots.value[key]
+            if (
+                !force &&
+                    cached != null &&
+                    cached.options.isNotEmpty() &&
+                    System.currentTimeMillis() - cached.updatedAt in 0..86_400_000L
+            ) {
+                return@withLock Result.success(cached.options)
+            }
+            schoolCall("options.load", fetch).onSuccess { options ->
+                if (_session.value?.accessToken == session.accessToken) {
+                    _optionSnapshots.update {
+                        it + (key to CachedOptions(options, System.currentTimeMillis()))
+                    }
+                    container.schoolDisplayCache.options(
+                        session.sno,
+                        key,
+                        options,
+                        System.currentTimeMillis(),
+                    ) {
+                        _session.value?.accessToken == session.accessToken
+                    }
+                }
+            }
+        }
+    }
+
+    private fun restoreDisplayCache(snapshot: SchoolDisplaySnapshot) {
+        _optionSnapshots.value = snapshot.options
+        snapshot.orders.forEach { (status, bucket) ->
+            orderCache[status] = bucket.orders
+            orderLoadedAt[status] = bucket.updatedAt
+        }
+        _cachedOrders.value = orderCache.values.flatten().associateBy { it.orderId }
+        val status = _ordersUiState.value.status
+        _ordersUiState.value =
+            OrdersUiState(status, orderCache[status].orEmpty(), loadedAt = orderLoadedAt[status])
+    }
 
     suspend fun saveTarget(existing: Target?, draft: TargetDraft): Result<Target> = runCatching {
         validateDraft(draft)
@@ -266,7 +375,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun cacheFresh(status: Int): Boolean =
-        orderCache.containsKey(status) &&
+        status in validatedOrderStatuses &&
+            orderCache.containsKey(status) &&
             System.currentTimeMillis() - (orderLoadedAt[status] ?: 0) in 0..60_000L
 
     fun refreshOrders() {
@@ -274,6 +384,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadOrders(status: Int, force: Boolean = false) {
+        val session = _session.value
+        if (session == null) {
+            _ordersUiState.update { it.copy(loading = false, error = "请先登录学校账号后刷新订单") }
+            return
+        }
         val cached = orderCache[status]
         if (!force && cacheFresh(status)) return
         ordersJob?.cancel()
@@ -289,16 +404,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 schoolCall("orders.list") { container.rechargeRepository.listOrders(status) }
                     .onSuccess { orders ->
                         val loadedAt = System.currentTimeMillis()
-                        orderCache[status] = orders
-                        orderLoadedAt[status] = loadedAt
+                        if (_session.value?.accessToken != session.accessToken) return@onSuccess
+                        val previousOrders =
+                            orderCache.mapValues { (key, value) ->
+                                com.micov.wxxyshall.data.cache.CachedOrderList(
+                                    value,
+                                    orderLoadedAt[key] ?: 0,
+                                )
+                            }
+                        val merged =
+                            withContext(Dispatchers.Default) {
+                                mergeSchoolOrders(previousOrders, status, orders, loadedAt)
+                            }
+                        if (_session.value?.accessToken != session.accessToken) return@onSuccess
+                        merged.forEach { (key, value) ->
+                            orderCache[key] = value.orders
+                            orderLoadedAt[key] = value.updatedAt
+                        }
+                        validatedOrderStatuses.add(status)
                         _cachedOrders.value =
                             orderCache.values.flatten().associateBy(RechargeOrder::orderId)
                         if (_ordersUiState.value.status == status) {
                             _ordersUiState.value =
-                                OrdersUiState(status = status, orders = orders, loadedAt = loadedAt)
+                                OrdersUiState(
+                                    status = status,
+                                    orders = orderCache[status].orEmpty(),
+                                    loadedAt = loadedAt,
+                                )
+                        }
+                        container.schoolDisplayCache.orders(
+                            session.sno,
+                            status,
+                            orderCache[status].orEmpty(),
+                            loadedAt,
+                        ) {
+                            _session.value?.accessToken == session.accessToken
                         }
                     }
                     .onFailure { error ->
+                        if (_session.value?.accessToken != session.accessToken) return@onFailure
                         if (_ordersUiState.value.status == status) {
                             _ordersUiState.update {
                                 it.copy(
@@ -313,7 +457,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun invalidateOrders() {
-        clearOrdersCache(resetSelection = false)
+        validatedOrderStatuses.clear()
+        // Financial mutations invalidate freshness, not the visible read cache.
+        // Financial validation still always uses fresh server data in RechargeRepository.
     }
 
     suspend fun getOrder(orderId: String): Result<RechargeOrder> =
@@ -438,6 +584,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ordersJob?.cancel()
         orderCache.clear()
         orderLoadedAt.clear()
+        validatedOrderStatuses.clear()
         _cachedOrders.value = emptyMap()
         _ordersUiState.value = OrdersUiState(status = selectedStatus)
     }

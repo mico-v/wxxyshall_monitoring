@@ -25,7 +25,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +39,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.micov.wxxyshall.data.cache.SchoolOptionKeys
 import com.micov.wxxyshall.domain.NotificationMode
 import com.micov.wxxyshall.domain.Option
 import com.micov.wxxyshall.domain.Target
@@ -59,9 +60,7 @@ fun AddRoomScreen(
     onSaved: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var campuses by remember { mutableStateOf(emptyList<Option>()) }
-    var buildings by remember { mutableStateOf(emptyList<Option>()) }
-    var rooms by remember { mutableStateOf(emptyList<Option>()) }
+    val optionSnapshots by viewModel.optionSnapshots.collectAsStateWithLifecycle()
     var campus by rememberSaveable(existing?.key) { mutableStateOf(existing?.campus.orEmpty()) }
     var building by rememberSaveable(existing?.key) { mutableStateOf(existing?.building.orEmpty()) }
     var room by rememberSaveable(existing?.key) { mutableStateOf(existing?.room.orEmpty()) }
@@ -80,6 +79,9 @@ fun AddRoomScreen(
         rememberSaveable(existing?.key) {
             mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString())
         }
+    val campuses = optionSnapshots[SchoolOptionKeys.CAMPUSES]?.options.orEmpty()
+    val buildings = optionSnapshots[SchoolOptionKeys.buildings(campus)]?.options.orEmpty()
+    val rooms = optionSnapshots[SchoolOptionKeys.rooms(campus, building)]?.options.orEmpty()
     var loadingOptions by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -100,28 +102,41 @@ fun AddRoomScreen(
         loadingOptions = true
         error = ""
         try {
-            viewModel
-                .loadCampuses()
-                .onSuccess { campuses = it }
-                .onFailure { error = it.message ?: "校区加载失败" }
+            viewModel.loadCampuses(force = true).onFailure { error = it.message ?: "校区加载失败" }
             if (campus.isNotBlank()) {
-                viewModel
-                    .loadBuildings(campus)
-                    .onSuccess { buildings = it }
-                    .onFailure { error = it.message ?: "楼栋加载失败" }
+                viewModel.loadBuildings(campus, force = true).onFailure {
+                    error = it.message ?: "楼栋加载失败"
+                }
             }
             if (campus.isNotBlank() && building.isNotBlank()) {
-                viewModel
-                    .loadRooms(campus, building)
-                    .onSuccess { rooms = it }
-                    .onFailure { error = it.message ?: "房间加载失败" }
+                viewModel.loadRooms(campus, building, force = true).onFailure {
+                    error = it.message ?: "房间加载失败"
+                }
             }
         } finally {
             loadingOptions = false
         }
     }
 
-    LaunchedEffect(existing?.key) { loadInitialOptions() }
+    // Existing room/configuration is already local. Load choices only when a selector opens.
+    fun loadChoices(level: Int, force: Boolean = false) {
+        if (loadingOptions) return
+        scope.launch {
+            loadingOptions = true
+            error = ""
+            try {
+                val result =
+                    when (level) {
+                        0 -> viewModel.loadCampuses(force)
+                        1 -> viewModel.loadBuildings(campus, force)
+                        else -> viewModel.loadRooms(campus, building, force)
+                    }
+                result.onFailure { error = it.message ?: "选项加载失败，当前配置仍可编辑和保存" }
+            } finally {
+                loadingOptions = false
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -148,26 +163,15 @@ fun AddRoomScreen(
                     label = "校区",
                     value = optionName(campuses, campus),
                     options = campuses,
-                    enabled = !loadingOptions && !saving,
+                    enabled = !saving,
+                    loading = loadingOptions,
+                    onOpen = { loadChoices(0) },
+                    onRefresh = { loadChoices(0, force = true) },
                     onSelected = { option ->
                         if (option.value != campus) {
                             campus = option.value
                             building = ""
                             room = ""
-                            buildings = emptyList()
-                            rooms = emptyList()
-                            scope.launch {
-                                loadingOptions = true
-                                error = ""
-                                try {
-                                    viewModel
-                                        .loadBuildings(option.value)
-                                        .onSuccess { buildings = it }
-                                        .onFailure { error = it.message ?: "楼栋加载失败" }
-                                } finally {
-                                    loadingOptions = false
-                                }
-                            }
                         }
                     },
                 )
@@ -177,24 +181,14 @@ fun AddRoomScreen(
                     label = "楼栋",
                     value = optionName(buildings, building),
                     options = buildings,
-                    enabled = campus.isNotBlank() && !loadingOptions && !saving,
+                    enabled = campus.isNotBlank() && !saving,
+                    loading = loadingOptions,
+                    onOpen = { loadChoices(1) },
+                    onRefresh = { loadChoices(1, force = true) },
                     onSelected = { option ->
                         if (option.value != building) {
                             building = option.value
                             room = ""
-                            rooms = emptyList()
-                            scope.launch {
-                                loadingOptions = true
-                                error = ""
-                                try {
-                                    viewModel
-                                        .loadRooms(campus, option.value)
-                                        .onSuccess { rooms = it }
-                                        .onFailure { error = it.message ?: "房间加载失败" }
-                                } finally {
-                                    loadingOptions = false
-                                }
-                            }
                         }
                     },
                 )
@@ -204,17 +198,20 @@ fun AddRoomScreen(
                     label = "房间",
                     value = optionName(rooms, room),
                     options = rooms,
-                    enabled = building.isNotBlank() && !loadingOptions && !saving,
+                    enabled = building.isNotBlank() && !saving,
+                    loading = loadingOptions,
+                    onOpen = { loadChoices(2) },
+                    onRefresh = { loadChoices(2, force = true) },
                     onSelected = { room = it.value },
                 )
             }
-            if (!loadingOptions && (campuses.isEmpty() || error.isNotBlank())) {
+            if (!loadingOptions && error.isNotBlank()) {
                 item(key = "retry-options") {
                     OutlinedButton(
                         onClick = { scope.launch { loadInitialOptions() } },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("重试加载校区、楼栋和房间")
+                        Text("刷新校区、楼栋和房间选项")
                     }
                 }
             }
@@ -337,7 +334,7 @@ fun AddRoomScreen(
                         (notifyMode != NotificationMode.DAILY ||
                             NOTIFY_TIME_REGEX.matches(notifyTime))
                 Button(
-                    enabled = !loadingOptions && !saving && formValid,
+                    enabled = !saving && formValid,
                     onClick = {
                         val draft =
                             TargetDraft(
@@ -379,12 +376,20 @@ private fun SelectionField(
     value: String,
     options: List<Option>,
     enabled: Boolean = true,
+    loading: Boolean = false,
+    onOpen: () -> Unit = {},
+    onRefresh: () -> Unit = {},
     onSelected: (Option) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
         expanded = expanded,
-        onExpandedChange = { if (enabled && options.isNotEmpty()) expanded = it },
+        onExpandedChange = {
+            if (enabled) {
+                expanded = it
+                if (it) onOpen()
+            }
+        },
     ) {
         OutlinedTextField(
             value = value,
@@ -396,6 +401,10 @@ private fun SelectionField(
             modifier = Modifier.fillMaxWidth().menuAnchor(),
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (loading) DropdownMenuItem(text = { Text("正在更新选项…") }, onClick = {}, enabled = false)
+            if (!loading && options.isEmpty())
+                DropdownMenuItem(text = { Text("暂无选项，可关闭后重试") }, onClick = {}, enabled = false)
+            DropdownMenuItem(text = { Text("刷新选项") }, onClick = onRefresh, enabled = !loading)
             options.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(option.name) },

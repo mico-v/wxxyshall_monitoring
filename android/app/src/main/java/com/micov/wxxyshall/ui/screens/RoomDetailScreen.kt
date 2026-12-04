@@ -96,7 +96,7 @@ fun RoomDetailScreen(
             return@Scaffold
         }
         val flow = remember(target.key) { viewModel.readings(target.key) }
-        val readings by flow.collectAsStateWithLifecycle(emptyList())
+        val readings by flow.collectAsStateWithLifecycle()
         val latestMap by viewModel.latestReadings.collectAsStateWithLifecycle()
         val latest = latestMap[target.key]
         var days by rememberSaveable(target.key) { mutableIntStateOf(0) }
@@ -109,12 +109,9 @@ fun RoomDetailScreen(
                 if (cutoff == 0L) readings else readings.filter { it.epoch >= cutoff }
             }
         val chartFlow = remember(target.key, days) { viewModel.chartReadings(target.key, days) }
-        val chartReadings by chartFlow.collectAsStateWithLifecycle(emptyList())
+        val chartReadings by chartFlow.collectAsStateWithLifecycle()
         val summaryFlow = remember(target.key, days) { viewModel.readingSummary(target.key, days) }
-        val summary by
-            summaryFlow.collectAsStateWithLifecycle(
-                com.micov.wxxyshall.domain.ReadingTableSummary(0, null, null, null, null)
-            )
+        val summary by summaryFlow.collectAsStateWithLifecycle()
         val recentReadings =
             remember(visibleReadings, recentReadingLimit) {
                 visibleReadings.takeLast(recentReadingLimit).reversed()

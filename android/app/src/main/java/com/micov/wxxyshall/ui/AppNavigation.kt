@@ -3,11 +3,10 @@ package com.micov.wxxyshall.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.micov.wxxyshall.MainActivity
+import com.micov.wxxyshall.ui.components.MainTabPager
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
 import com.micov.wxxyshall.ui.screens.DashboardScreen
 import com.micov.wxxyshall.ui.screens.LoginScreen
@@ -71,8 +73,10 @@ import com.micov.wxxyshall.ui.screens.ReadingTableScreen
 import com.micov.wxxyshall.ui.screens.RechargeScreen
 import com.micov.wxxyshall.ui.screens.RoomDetailScreen
 import com.micov.wxxyshall.ui.screens.SettingsScreen
+import kotlinx.coroutines.launch
 
 private object Routes {
+    const val HOME = "dashboard"
     const val DASHBOARD = "dashboard"
     const val ORDERS = "orders"
     const val SETTINGS = "settings"
@@ -218,9 +222,21 @@ private fun MainNavigation(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    LaunchedEffect(route) { route?.let { com.micov.wxxyshall.diagnostics.Diagnostics.screen(it) } }
-    val showBottomBar =
-        route == Routes.DASHBOARD || route == Routes.ORDERS || route == Routes.SETTINGS
+    val mainPager = rememberPagerState(pageCount = { BOTTOM_DESTINATIONS.size })
+    val scope = rememberCoroutineScope()
+    val showBottomBar = route == Routes.HOME
+    LaunchedEffect(route, mainPager.settledPage) {
+        val screen =
+            if (route == Routes.HOME) BOTTOM_DESTINATIONS[mainPager.settledPage].route else route
+        screen?.let { com.micov.wxxyshall.diagnostics.Diagnostics.screen(it) }
+    }
+    fun selectMainTab(destination: BottomDestination) {
+        val page = BOTTOM_DESTINATIONS.indexOf(destination)
+        scope.launch { mainPager.animateScrollToPage(page) }
+    }
+    BackHandler(enabled = showBottomBar && mainPager.currentPage != 0) {
+        scope.launch { mainPager.animateScrollToPage(0) }
+    }
     val biometric = remember(activity) { BiometricAuth(activity) }
 
     LaunchedEffect(warmDeepLink) {
@@ -245,18 +261,16 @@ private fun MainNavigation(
                 NavigationRail {
                     BOTTOM_DESTINATIONS.forEach { destination ->
                         NavigationRailItem(
-                            selected = route == destination.route,
-                            onClick = {
-                                if (route != destination.route)
-                                    navController.navigate(destination.route) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                            },
+                            selected =
+                                mainPager.currentPage == BOTTOM_DESTINATIONS.indexOf(destination),
+                            onClick = { selectMainTab(destination) },
                             icon = {
                                 Icon(
-                                    if (route == destination.route) destination.selectedIcon
+                                    if (
+                                        mainPager.currentPage ==
+                                            BOTTOM_DESTINATIONS.indexOf(destination)
+                                    )
+                                        destination.selectedIcon
                                     else destination.icon,
                                     null,
                                 )
@@ -274,16 +288,14 @@ private fun MainNavigation(
                     if (showBottomBar && !wide) {
                         NavigationBar {
                             BOTTOM_DESTINATIONS.forEach { destination ->
-                                val selected = route == destination.route
+                                val selected =
+                                    mainPager.currentPage ==
+                                        BOTTOM_DESTINATIONS.indexOf(destination)
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = {
                                         if (selected) return@NavigationBarItem
-                                        navController.navigate(destination.route) {
-                                            popUpTo(Routes.DASHBOARD) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
+                                        selectMainTab(destination)
                                     },
                                     icon = {
                                         Icon(
@@ -303,31 +315,44 @@ private fun MainNavigation(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     NavHost(
                         navController = navController,
-                        startDestination = Routes.DASHBOARD,
+                        startDestination = Routes.HOME,
                         modifier = Modifier.padding(padding).widthIn(max = 1000.dp).fillMaxSize(),
-                        enterTransition = {
-                            fadeIn(tween(180)) + slideInHorizontally(tween(240)) { it / 7 }
-                        },
-                        exitTransition = {
-                            fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { -it / 10 }
-                        },
-                        popEnterTransition = {
-                            fadeIn(tween(180)) + slideInHorizontally(tween(240)) { -it / 7 }
-                        },
-                        popExitTransition = {
-                            fadeOut(tween(140)) + slideOutHorizontally(tween(240)) { it / 10 }
-                        },
+                        enterTransition = { slideInHorizontally(tween(280)) { it } },
+                        exitTransition = { slideOutHorizontally(tween(280)) { -it } },
+                        popEnterTransition = { slideInHorizontally(tween(280)) { -it } },
+                        popExitTransition = { slideOutHorizontally(tween(280)) { it } },
                     ) {
-                        composable(Routes.DASHBOARD) {
-                            DashboardScreen(
-                                viewModel = viewModel,
-                                onRoom = { target ->
-                                    navController.navigate(
-                                        Routes.room(target.campus, target.building, target.room)
-                                    )
-                                },
-                                onAdd = { navController.navigate(Routes.editRoom()) },
-                            )
+                        composable(Routes.HOME) {
+                            MainTabPager(mainPager, Modifier.fillMaxSize()) { page ->
+                                when (page) {
+                                    0 ->
+                                        DashboardScreen(
+                                            viewModel = viewModel,
+                                            onRoom = { target ->
+                                                navController.navigate(
+                                                    Routes.room(
+                                                        target.campus,
+                                                        target.building,
+                                                        target.room,
+                                                    )
+                                                )
+                                            },
+                                            onAdd = { navController.navigate(Routes.editRoom()) },
+                                        )
+                                    1 ->
+                                        OrdersScreen(
+                                            viewModel = viewModel,
+                                            active =
+                                                route == Routes.HOME && mainPager.settledPage == 1,
+                                            onOrder = { order ->
+                                                navController.navigate(
+                                                    Routes.orderDetail(order.orderId)
+                                                )
+                                            },
+                                        )
+                                    2 -> SettingsScreen(viewModel)
+                                }
+                            }
                         }
                         composable(
                             route = Routes.ROOM,
@@ -463,13 +488,17 @@ private fun MainNavigation(
                                 onBack = { navController.popBackStack() },
                             )
                         }
-                        composable(Routes.ORDERS) {
-                            OrdersScreen(
-                                viewModel = viewModel,
-                                onOrder = { order ->
-                                    navController.navigate(Routes.orderDetail(order.orderId))
-                                },
-                            )
+                        // Compatibility with tab destinations saved by older app versions.
+                        listOf(Routes.ORDERS to 1, Routes.SETTINGS to 2).forEach { (legacy, page) ->
+                            composable(legacy) {
+                                LaunchedEffect(Unit) {
+                                    mainPager.scrollToPage(page)
+                                    navController.navigate(Routes.HOME) {
+                                        popUpTo(Routes.HOME) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
                         }
                         composable(
                             route = Routes.ORDER_DETAIL,
@@ -487,7 +516,6 @@ private fun MainNavigation(
                                 onBack = { navController.popBackStack() },
                             )
                         }
-                        composable(Routes.SETTINGS) { SettingsScreen(viewModel) }
                     }
                 }
             }

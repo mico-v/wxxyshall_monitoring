@@ -71,6 +71,7 @@ data class ReadingTableSummary(
     val maxSurplus: Double?,
 )
 
+@Serializable
 data class RechargeOrder(
     val orderId: String,
     val tranAmount: Double,
@@ -85,6 +86,7 @@ data class RechargeOrder(
     val room: OrderRoom?,
 )
 
+@Serializable
 data class OrderRoom(
     val campus: String,
     val building: String,

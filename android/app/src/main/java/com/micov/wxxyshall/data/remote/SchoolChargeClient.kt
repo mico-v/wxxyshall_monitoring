@@ -60,6 +60,8 @@ class SchoolChargeClient(
     private val optionCache = mutableMapOf<String, Pair<Long, List<Option>>>()
     @Volatile private var established = false
 
+    suspend fun clearOptionCache() = optionMutex.withLock { optionCache.clear() }
+
     suspend fun listCampuses(feeItemId: Int = DEFAULT_FEE_ITEM_ID): List<Option> {
         ensureEstablished(feeItemId, DEFAULT_APP_ID)
         return readOptions(feeItemId, level = 0)

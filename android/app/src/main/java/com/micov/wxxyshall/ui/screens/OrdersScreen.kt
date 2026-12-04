@@ -62,11 +62,16 @@ import java.util.Locale
 private val ORDER_DAY_FILTERS = listOf(7 to "7天", 30 to "30天", 90 to "90天", 0 to "全部")
 
 @Composable
-fun OrdersScreen(viewModel: AppViewModel, onOrder: (RechargeOrder) -> Unit) {
+fun OrdersScreen(
+    viewModel: AppViewModel,
+    active: Boolean = true,
+    onOrder: (RechargeOrder) -> Unit,
+) {
     val state by viewModel.ordersUiState.collectAsStateWithLifecycle()
     var days by rememberSaveable { mutableIntStateOf(30) }
     var roomKey by rememberSaveable { mutableStateOf<String?>(null) }
-    com.micov.wxxyshall.ui.components.OnResume { viewModel.ensureOrdersLoaded() }
+    com.micov.wxxyshall.ui.components.OnResume { if (active) viewModel.ensureOrdersLoaded() }
+    LaunchedEffect(active) { if (active) viewModel.ensureOrdersLoaded() }
 
     val roomOptions = remember(state.orders) { orderRoomOptions(state.orders) }
     LaunchedEffect(roomOptions, roomKey) {
@@ -88,7 +93,7 @@ fun OrdersScreen(viewModel: AppViewModel, onOrder: (RechargeOrder) -> Unit) {
                         }
                     },
                 )
-                if (state.loading) {
+                if (state.loading && state.orders.isEmpty()) {
                     LinearProgressIndicator(
                         modifier =
                             Modifier.fillMaxWidth().semantics { contentDescription = "正在刷新学校订单" }
@@ -129,7 +134,9 @@ fun OrdersScreen(viewModel: AppViewModel, onOrder: (RechargeOrder) -> Unit) {
                         )
                         state.loadedAt?.let { loadedAt ->
                             Text(
-                                text = "缓存于 ${formatDateTime(loadedAt / 1_000)}",
+                                text =
+                                    "缓存于 ${formatDateTime(loadedAt / 1_000)}" +
+                                        if (state.loading) " · 更新中" else "",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

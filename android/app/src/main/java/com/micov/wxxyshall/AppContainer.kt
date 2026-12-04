@@ -29,6 +29,10 @@ class AppContainer(context: Context) {
             .build()
     val sessionStore = SecureSessionStore(appContext)
     val appSettings = AppSettingsStore(appContext)
+    val schoolDisplayCache =
+        com.micov.wxxyshall.data.cache.SchoolDisplayCache(
+            java.io.File(appContext.filesDir, "school-display-cache")
+        )
     val targetRepository = TargetRepository(database.targetDao())
     val readingRepository = ReadingRepository(database.readingDao(), json)
     val pendingPaymentRepository = PendingPaymentRepository(database.pendingPaymentDao())
