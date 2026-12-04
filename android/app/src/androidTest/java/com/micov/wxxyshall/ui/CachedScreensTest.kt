@@ -50,7 +50,10 @@ class CachedScreensTest {
         rule.onNodeWithText(target.room).assertIsDisplayed()
         rule.onNodeWithContentDescription("正在加载宿舍选项").assertDoesNotExist()
         rule.onNodeWithText("刷新校区、楼栋和房间选项").assertDoesNotExist()
-        rule.onNodeWithText("保存配置").performScrollTo().assertIsEnabled()
+        // The lazy item may not exist yet on compact CI screens. Scroll the container by key
+        // before looking up the save button, rather than requiring it to be precomposed.
+        rule.onNode(hasScrollToIndexAction()).performScrollToKey("save")
+        rule.onNodeWithText("保存配置").assertIsDisplayed().assertIsEnabled()
     }
 
     @Test
