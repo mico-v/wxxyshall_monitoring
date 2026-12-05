@@ -2,7 +2,7 @@
 
 ## 安装
 
-从 GitHub Actions 或 Release 下载 `elec-windows-amd64.zip`，解压后双击其中的 `elec.exe`。
+从 Release 下载 `elec-windows-amd64-<版本号>.zip`，解压后双击其中的 `elec.exe`。
 
 程序会自动完成以下操作：
 
