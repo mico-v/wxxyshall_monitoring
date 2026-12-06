@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,6 +29,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.diagnostics.Diagnostics
+import com.micov.wxxyshall.ui.components.Panel
+import com.micov.wxxyshall.ui.components.SectionHeading
+import com.micov.wxxyshall.ui.components.StatusPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -45,15 +46,28 @@ internal fun DiagnosticsCard() {
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                "Debug 诊断模式",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeading(
+                title = "Debug 诊断模式",
+                supportingText = "本机脱敏记录，关闭后停止采集但保留可导出报告",
+                action = {
+                    StatusPill(
+                        text = if (enabled) "记录中" else "已关闭",
+                        containerColor =
+                            if (enabled) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        contentColor =
+                            if (enabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                    )
+                },
             )
             Row(Modifier.fillMaxWidth()) {
                 Text(if (enabled) "已开启诊断记录" else "默认关闭", modifier = Modifier.weight(1f))
@@ -112,6 +126,7 @@ internal fun DiagnosticsCard() {
                         }
                     }
                 },
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("导出诊断报告 ZIP")
             }

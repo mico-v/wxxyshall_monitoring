@@ -21,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +46,8 @@ import com.micov.wxxyshall.ui.AppViewModel
 import com.micov.wxxyshall.ui.components.EmptyBlock
 import com.micov.wxxyshall.ui.components.KeyValueRow
 import com.micov.wxxyshall.ui.components.PageTopBar
+import com.micov.wxxyshall.ui.components.Panel
+import com.micov.wxxyshall.ui.components.StatusPill
 import com.micov.wxxyshall.ui.components.orderTail
 import kotlinx.coroutines.launch
 
@@ -72,6 +75,7 @@ fun OrderDetailScreen(viewModel: AppViewModel, orderId: String, onBack: () -> Un
             Column {
                 PageTopBar(
                     title = "订单详情",
+                    subtitle = order?.let { "${orderStatusLabel(it.status)} · ${orderTail(it.orderId)}" },
                     onBack = onBack,
                     actions = {
                         if (order != null) {
@@ -94,7 +98,10 @@ fun OrderDetailScreen(viewModel: AppViewModel, orderId: String, onBack: () -> Un
                 if (cancelBusy || loading) {
                     LinearProgressIndicator(
                         modifier =
-                            Modifier.fillMaxWidth().semantics { contentDescription = "正在取消待支付订单" }
+                            Modifier.fillMaxWidth().semantics {
+                                contentDescription =
+                                    if (cancelBusy) "正在取消待支付订单" else "正在加载订单详情"
+                            }
                     )
                 }
             }
@@ -146,21 +153,20 @@ fun OrderDetailScreen(viewModel: AppViewModel, orderId: String, onBack: () -> Un
                     } else {
                         MaterialTheme.colorScheme.onPrimaryContainer
                     }
-                Card(
-                    colors =
-                        CardDefaults.cardColors(
-                            containerColor = containerColor,
-                            contentColor = contentColor,
-                        ),
+                Surface(
+                    color = containerColor,
+                    contentColor = contentColor,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            orderStatusLabel(order.status),
-                            style = MaterialTheme.typography.labelLarge,
+                        StatusPill(
+                            text = orderStatusLabel(order.status),
+                            containerColor = contentColor.copy(alpha = 0.12f),
+                            contentColor = contentColor,
                         )
                         Text(
                             text = "¥${formatAmount(order.actualAmount ?: order.tranAmount)}",
@@ -287,19 +293,14 @@ fun OrderDetailScreen(viewModel: AppViewModel, orderId: String, onBack: () -> Un
 
 @Composable
 private fun DetailCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            content()
-        }
+    Panel {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        content()
     }
 }
 

@@ -2,6 +2,7 @@ package com.micov.wxxyshall.ui.screens
 
 import android.content.Intent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,6 +66,7 @@ import com.micov.wxxyshall.domain.ReadingSort
 import com.micov.wxxyshall.domain.ReadingTableSummary
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.ui.AppViewModel
+import com.micov.wxxyshall.ui.components.AppFilterChip
 import com.micov.wxxyshall.ui.components.EmptyBlock
 import com.micov.wxxyshall.ui.components.PageTopBar
 import com.micov.wxxyshall.ui.components.formatBalance
@@ -80,7 +82,7 @@ private val DAY_FILTERS =
 @Composable
 fun ReadingTableScreen(viewModel: AppViewModel, target: Target?, onBack: () -> Unit) {
     if (target == null) {
-        Scaffold(topBar = { PageTopBar("历史数据", onBack) }) { padding ->
+        Scaffold(topBar = { PageTopBar(title = "历史数据", onBack = onBack) }) { padding ->
             EmptyBlock("找不到该宿舍", Modifier.padding(padding))
         }
         return
@@ -136,7 +138,8 @@ fun ReadingTableScreen(viewModel: AppViewModel, target: Target?, onBack: () -> U
         topBar = {
             Column {
                 PageTopBar(
-                    title = "历史数据",
+                    title = "历史读数明细",
+                    subtitle = "${target.label} · ${target.campus} ${target.building} ${target.room}",
                     onBack = onBack,
                     actions = {
                         IconButton(onClick = ::export, enabled = !exporting) {
@@ -205,6 +208,11 @@ fun ReadingTableScreen(viewModel: AppViewModel, target: Target?, onBack: () -> U
                         },
                     )
                     SummaryBand(summary)
+                    Text(
+                        text = "点击任意行展开学校返回的全部指标，并可复制当前记录。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -290,13 +298,13 @@ private fun RangeFilters(days: Int, sort: ReadingSort, onDays: (Int) -> Unit, on
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DAY_FILTERS.forEach { (value, label) ->
-            FilterChip(
+            AppFilterChip(
                 selected = days == value,
                 onClick = { onDays(value) },
                 label = { Text(label) },
             )
         }
-        FilterChip(
+        AppFilterChip(
             selected = true,
             onClick = onSort,
             label = { Text(if (sort == ReadingSort.NEWEST) "最新在前" else "最早在前") },
@@ -309,6 +317,7 @@ private fun SummaryBand(summary: ReadingTableSummary) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -360,8 +369,8 @@ private fun SummaryMetric(label: String, value: String, modifier: Modifier = Mod
 @Composable
 private fun TableHeader() {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 0.dp,
         modifier = Modifier.semantics { heading() },
     ) {
         Column {

@@ -1,6 +1,10 @@
 # Android 客户端开发进度与方向确认
 
-更新时间：2026-11-29
+更新时间：2026-12-06
+
+当前 Android 客户端版本为 `0.4.0`（`versionCode 5`），随项目 `v0.5.2` 发布。
+本轮 Material 3 UI/UX 重构、诊断日志分析和验证结果见
+[`ANDROID_M3_REDESIGN_2026-12-06.md`](ANDROID_M3_REDESIGN_2026-12-06.md)。
 
 ## 一、开发方向
 
@@ -279,7 +283,7 @@ Debug APK 使用 Android 默认调试证书，也只能用于本地安装测试�
 
 ## 五、当前构建产物
 
-当前版本号为 `0.2.0`、`versionCode 2`。以下路径位于被 Git 忽略的构建目录：
+当前版本号为 `0.4.0`、`versionCode 5`。以下路径位于被 Git 忽略的构建目录：
 
 ```text
 android/app/build/outputs/apk/debug/app-debug.apk

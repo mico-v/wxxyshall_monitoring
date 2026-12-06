@@ -5,7 +5,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-/** Real edge-to-edge paging: neighboring pages remain visible throughout a drag. */
+/** Real edge-to-edge paging without keeping inactive tabs composed while idle. */
 @Composable
 fun MainTabPager(
     state: PagerState,
@@ -15,7 +15,6 @@ fun MainTabPager(
     HorizontalPager(
         state = state,
         modifier = modifier,
-        beyondViewportPageCount = 1,
         key = { it },
     ) { page ->
         content(page)

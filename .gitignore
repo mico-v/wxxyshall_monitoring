@@ -30,6 +30,7 @@ frontend/dist/
 frontend/.vite/
 
 # Android
+.toolchains/
 android/.gradle/
 android/.idea/
 android/.kotlin/

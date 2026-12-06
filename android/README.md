@@ -2,7 +2,7 @@
 
 纯本地 Android 客户端，直接调用学校接口完成登录、宿舍余额采集、历史记录、原生通知、订单查询和校园卡充值，不依赖本项目的 Go 服务。
 
-当前客户端版本为 `0.3.1`（`versionCode 4`），随项目 `v0.5.1` 发布。
+当前客户端版本为 `0.4.0`（`versionCode 5`），随项目 `v0.5.2` 发布。
 
 开发进度、验收结果、签名 key 状态和已知风险见
 [`docs/ANDROID_CLIENT_PROGRESS.md`](../docs/ANDROID_CLIENT_PROGRESS.md)。
@@ -24,6 +24,9 @@ Debug 使用独立包名 `com.micov.wxxyshall.debug`，与正式版分别安装�
 注意：运行 `connectedDebugAndroidTest` 仍会重装/重置 **Debug 包**，不要在 Debug 包保存需要保留的真实登录数据。正式版包名不变。
 
 2026-12-04 审计修复、数据库升级和验证边界见 [`docs/ANDROID_OPTIMIZATION_2026-12-04.md`](../docs/ANDROID_OPTIMIZATION_2026-12-04.md)。
+
+2026-12-06 Material 3 UI/UX 重构、真实读数分析和诊断日志优化见
+[`docs/ANDROID_M3_REDESIGN_2026-12-06.md`](../docs/ANDROID_M3_REDESIGN_2026-12-06.md)。
 
 ```bash
 export JAVA_HOME=/path/to/jdk-17

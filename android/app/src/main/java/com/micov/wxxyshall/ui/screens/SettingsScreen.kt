@@ -2,15 +2,19 @@ package com.micov.wxxyshall.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -21,16 +25,13 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,7 +52,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.domain.RECENT_READING_LIMIT_OPTIONS
 import com.micov.wxxyshall.domain.ThemeMode
 import com.micov.wxxyshall.ui.AppViewModel
+import com.micov.wxxyshall.ui.components.AppFilterChip
 import com.micov.wxxyshall.ui.components.PageTopBar
+import com.micov.wxxyshall.ui.components.Panel
+import com.micov.wxxyshall.ui.components.SectionHeading
+import com.micov.wxxyshall.ui.components.StatusPill
 
 @Composable
 fun SettingsScreen(viewModel: AppViewModel) {
@@ -69,42 +74,83 @@ fun SettingsScreen(viewModel: AppViewModel) {
     var category by rememberSaveable { mutableIntStateOf(0) }
     val categories = listOf("外观", "配置", "安全", "调试")
 
-    Scaffold(topBar = { PageTopBar("设置") }) { padding ->
+    Scaffold(
+        topBar = {
+            PageTopBar(
+                title = "应用设置",
+                subtitle = "账号会话、通知、外观与本地数据",
+            )
+        }
+    ) { padding ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(320.dp),
+            columns = GridCells.Adaptive(340.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "account", span = { GridItemSpan(maxLineSpan) }) {
-                SettingsCard("学校账号") {
-                    Text(
-                        text = session?.sno.orEmpty().ifBlank { "未获取到学号" },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val days = session?.let { (it.secondsLeft() / 86_400).toInt() } ?: 0
-                    Text(
-                        text = if (session == null) "未登录" else "登录状态约剩 $days 天",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            if (session == null) viewModel.requestLogin() else confirmLogout = true
-                        }
+                Panel(tonal = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(if (session == null) "登录学校账号" else "退出登录")
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "学校账号",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.semantics { heading() },
+                                )
+                                StatusPill(
+                                    text = if (session == null) "未登录" else "已连接",
+                                    containerColor =
+                                        if (session == null) {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                    contentColor =
+                                        if (session == null) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                )
+                            }
+                            Text(
+                                text = session?.sno.orEmpty().ifBlank { "登录后开始采集" },
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            val days = session?.let { (it.secondsLeft() / 86_400).toInt() } ?: 0
+                            Text(
+                                text = if (session == null) "离线仍可查看本机历史" else "登录状态约剩 $days 天",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (session == null) {
+                            Button(onClick = viewModel::requestLogin) { Text("登录") }
+                        } else {
+                            OutlinedButton(onClick = { confirmLogout = true }) { Text("退出登录") }
+                        }
                     }
                 }
             }
             item(key = "categories", span = { GridItemSpan(maxLineSpan) }) {
-                ScrollableTabRow(selectedTabIndex = category, edgePadding = 0.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     categories.forEachIndexed { index, title ->
-                        Tab(
+                        AppFilterChip(
                             selected = category == index,
                             onClick = { category = index },
-                            text = { Text(title) },
+                            label = { Text(title) },
                         )
                     }
                 }
@@ -112,14 +158,17 @@ fun SettingsScreen(viewModel: AppViewModel) {
             when (category) {
                 0 -> {
                     item(key = "theme") {
-                        SettingsCard("外观") {
+                        SettingsCard(
+                            title = "外观",
+                            supportingText = "状态栏、导航栏和所有页面会同步切换",
+                        ) {
                             Row(
                                 modifier =
                                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 ThemeMode.entries.forEach { mode ->
-                                    FilterChip(
+                                    AppFilterChip(
                                         selected = themeMode == mode,
                                         onClick = { viewModel.setThemeMode(mode) },
                                         label = {
@@ -139,19 +188,17 @@ fun SettingsScreen(viewModel: AppViewModel) {
                 }
                 1 -> {
                     item(key = "recent-limit") {
-                        SettingsCard("最近读数") {
-                            Text(
-                                text = "宿舍详情中显示的最近读数条数",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        SettingsCard(
+                            title = "最近读数",
+                            supportingText = "宿舍详情显示最近读取的记录条数",
+                        ) {
                             Row(
                                 modifier =
                                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 RECENT_READING_LIMIT_OPTIONS.forEach { limit ->
-                                    FilterChip(
+                                    AppFilterChip(
                                         selected = recentReadingLimit == limit,
                                         onClick = { viewModel.setRecentReadingLimit(limit) },
                                         label = { Text("$limit 条") },
@@ -161,55 +208,40 @@ fun SettingsScreen(viewModel: AppViewModel) {
                         }
                     }
                     item(key = "notifications") {
-                        Card(
-                            onClick = {
-                                val intent =
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                context.startActivity(intent)
-                            },
-                            colors =
-                                CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surface
-                                ),
-                            modifier = Modifier.semantics(mergeDescendants = true) {},
+                        SettingsCard(
+                            title = "通知与提醒",
+                            supportingText = "低余额、每日余额和登录失效均使用系统通知",
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Notifications,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text("系统通知", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text =
-                                            if (notificationsEnabled) "通知总开关已开启；可进入检查各提醒渠道"
-                                            else "通知未开启，无法收到余额或登录失效提醒",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodySmall,
+                            SettingActionRow(
+                                icon = {
+                                    Icon(
+                                        Icons.Outlined.Notifications,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
-                                }
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                                },
+                                title = "系统通知",
+                                supportingText =
+                                    if (notificationsEnabled) {
+                                        "通知总开关已开启，可进入检查各提醒渠道"
+                                    } else {
+                                        "通知未开启，无法收到余额或登录失效提醒"
+                                    },
+                                onClick = {
+                                    val intent =
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    context.startActivity(intent)
+                                },
+                            )
                         }
                     }
                 }
                 2 -> {
                     item(key = "biometric") {
-                        Card(
-                            colors =
-                                CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surface
-                                )
+                        SettingsCard(
+                            title = "充值安全",
+                            supportingText = "进入充值和最终扣款前可要求系统身份验证",
                         ) {
                             Row(
                                 modifier =
@@ -219,7 +251,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
                                             role = Role.Switch,
                                             onValueChange = viewModel::setBiometricPaymentsEnabled,
                                         )
-                                        .padding(16.dp),
+                                        .padding(vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -229,11 +261,14 @@ fun SettingsScreen(viewModel: AppViewModel) {
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Text("充值身份验证", style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        text = "开启后进入充值和最终扣款前需要指纹或锁屏凭据，默认关闭",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        "充值身份验证",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = "默认关闭；开启后使用指纹、面容或锁屏凭据",
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Switch(checked = biometricEnabled, onCheckedChange = null)
@@ -248,11 +283,24 @@ fun SettingsScreen(viewModel: AppViewModel) {
                 }
             }
             item(key = "privacy-note", span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = "本应用不使用项目服务器。学校接口由本机直接访问，历史读数、订单缓存和设置仅保存在当前设备。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Panel {
+                    Text(
+                        text = "本地数据",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = "本应用不使用项目服务器。学校接口由本机直接访问，历史读数、订单缓存和设置仅保存在当前设备。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "退出登录会清除学校会话和当前账号订单缓存，已保存宿舍历史仍保留。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -278,18 +326,47 @@ fun SettingsScreen(viewModel: AppViewModel) {
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+private fun SettingsCard(
+    title: String,
+    supportingText: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Panel {
+        SectionHeading(title = title, supportingText = supportingText)
+        Spacer(Modifier.height(8.dp))
+        content()
+    }
+}
+
+@Composable
+private fun SettingActionRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    supportingText: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .clickable(onClick = onClick)
+                .semantics(mergeDescendants = true) {}
+                .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
+                supportingText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            content()
         }
+        Icon(
+            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

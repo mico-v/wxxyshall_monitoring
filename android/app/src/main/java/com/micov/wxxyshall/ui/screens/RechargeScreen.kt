@@ -2,6 +2,8 @@ package com.micov.wxxyshall.ui.screens
 
 import android.app.Activity
 import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -31,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,9 +71,13 @@ import com.micov.wxxyshall.domain.PendingPayment
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.ui.AppViewModel
 import com.micov.wxxyshall.ui.BiometricAuth
+import com.micov.wxxyshall.ui.components.AppFilterChip
 import com.micov.wxxyshall.ui.components.BalancePill
 import com.micov.wxxyshall.ui.components.EmptyBlock
 import com.micov.wxxyshall.ui.components.PageTopBar
+import com.micov.wxxyshall.ui.components.Panel
+import com.micov.wxxyshall.ui.components.SectionHeading
+import com.micov.wxxyshall.ui.components.StatusPill
 import com.micov.wxxyshall.ui.components.formatBalance
 import com.micov.wxxyshall.ui.components.orderTail
 import java.util.Locale
@@ -84,7 +93,7 @@ fun RechargeScreen(
     onBack: () -> Unit,
 ) {
     if (target == null) {
-        Scaffold(topBar = { PageTopBar("校园卡充值", onBack) }) { padding ->
+        Scaffold(topBar = { PageTopBar("校园卡充值", "找不到充值目标", onBack) }) { padding ->
             EmptyBlock("找不到宿舍", Modifier.padding(padding))
         }
         return
@@ -173,7 +182,11 @@ fun RechargeScreen(
     Scaffold(
         topBar = {
             Column {
-                PageTopBar("校园卡充值", onBack)
+                PageTopBar(
+                    title = "校园卡充值",
+                    subtitle = "${target.label} · 安全键盘支付",
+                    onBack = onBack,
+                )
                 if (busy) {
                     LinearProgressIndicator(
                         modifier =
@@ -189,19 +202,37 @@ fun RechargeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "room-summary") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(target.label, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            text = "${formatBalance(latestMap[target.key]?.surplusCharge)} kWh",
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
+                Panel(tonal = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "当前充值宿舍",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(target.label, style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                "${target.campus} · ${target.building} ${target.room}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "${formatBalance(latestMap[target.key]?.surplusCharge)} kWh",
+                                style = MaterialTheme.typography.headlineSmall,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            BalancePill(
+                                latestMap[target.key]?.surplusCharge,
+                                target.lowBalanceThreshold,
+                            )
+                        }
                     }
-                    BalancePill(latestMap[target.key]?.surplusCharge, target.lowBalanceThreshold)
                 }
             }
             if (!authorized) {
@@ -238,30 +269,37 @@ fun RechargeScreen(
                 }
             } else if (activePending == null) {
                 item(key = "amount-entry") {
-                    AmountEntry(
-                        amountText = amountText,
-                        onAmountChange = { amountText = it },
-                        busy = busy,
-                        onCreate = {
-                            val amount = amountText.toDoubleOrNull()
-                            if (
-                                amount == null ||
-                                    amount !in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT
-                            ) {
-                                error =
-                                    "请输入 ${MIN_RECHARGE_AMOUNT.toInt()} - ${MAX_RECHARGE_AMOUNT.toInt()} 元之间的金额"
-                            } else {
-                                scope.launch {
-                                    busy = true
-                                    error = ""
-                                    viewModel.createRecharge(target, amount).onFailure {
-                                        error = it.message ?: "创建订单失败"
+                    Panel {
+                        SectionHeading(
+                            title = "充值金额",
+                            supportingText = "先创建待支付订单，核对后才会进入安全键盘",
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        AmountEntry(
+                            amountText = amountText,
+                            onAmountChange = { amountText = it },
+                            busy = busy,
+                            onCreate = {
+                                val amount = amountText.toDoubleOrNull()
+                                if (
+                                    amount == null ||
+                                        amount !in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT
+                                ) {
+                                    error =
+                                        "请输入 ${MIN_RECHARGE_AMOUNT.toInt()} - ${MAX_RECHARGE_AMOUNT.toInt()} 元之间的金额"
+                                } else {
+                                    scope.launch {
+                                        busy = true
+                                        error = ""
+                                        viewModel.createRecharge(target, amount).onFailure {
+                                            error = it.message ?: "创建订单失败"
+                                        }
+                                        busy = false
                                     }
-                                    busy = false
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
 
@@ -357,11 +395,13 @@ fun RechargeScreen(
                 ?.takeIf { authorized }
                 ?.let { payment ->
                     item(key = "payment-keypad") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "${payment.roomLabel} · ¥${String.format(Locale.US, "%.2f", payment.amount)}",
-                                style = MaterialTheme.typography.titleMedium,
+                        Panel {
+                            SectionHeading(
+                                title = "确认支付",
+                                supportingText =
+                                    "${payment.roomLabel} · ¥${String.format(Locale.US, "%.2f", payment.amount)}",
                             )
+                            Spacer(Modifier.height(12.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -390,7 +430,7 @@ fun RechargeScreen(
                                 }
                             }
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier =
                                     Modifier.fillMaxWidth().clearAndSetSemantics {
                                         contentDescription = "已输入 ${indexes.length} / 6 位校园卡密码"
@@ -398,10 +438,34 @@ fun RechargeScreen(
                                     },
                             ) {
                                 repeat(6) { index ->
-                                    Text(
-                                        text = if (index < indexes.length) "●" else "○",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                    )
+                                    Surface(
+                                        modifier = Modifier.size(40.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        color =
+                                            if (index < indexes.length) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            },
+                                        border =
+                                            BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant,
+                                            ),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = if (index < indexes.length) "●" else "",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color =
+                                                    if (index < indexes.length) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             val keys = payment.passwordMap?.keys.orEmpty()
@@ -520,14 +584,9 @@ private fun AmountEntry(
         amountText.isNotBlank() &&
             (amount == null || amount !in MIN_RECHARGE_AMOUNT..MAX_RECHARGE_AMOUNT)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "充值金额",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             QUICK_AMOUNTS.forEach { value ->
-                FilterChip(
+                AppFilterChip(
                     selected = amount == value.toDouble(),
                     onClick = { onAmountChange(value.toString()) },
                     label = { Text("¥$value") },
@@ -570,13 +629,28 @@ private fun AmountEntry(
 
 @Composable
 private fun PendingOrderCard(payment: PendingPayment) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.semantics(mergeDescendants = true) {},
-    ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(payment.roomLabel, style = MaterialTheme.typography.titleMedium)
-            Text("待处理订单", style = MaterialTheme.typography.titleMedium)
+    Panel(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("待支付订单", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        payment.roomLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                StatusPill(
+                    text = "等待支付",
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "¥${String.format(Locale.US, "%.2f", payment.amount)}",
                 style = MaterialTheme.typography.headlineSmall,
@@ -608,11 +682,13 @@ private fun StatusCard(title: String, detail: String, error: Boolean = false) {
         } else {
             MaterialTheme.colorScheme.onPrimaryContainer
         }
-    Card(
-        colors =
-            CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor),
+    androidx.compose.material3.Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = MaterialTheme.shapes.medium,
         modifier =
-            Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            Modifier.fillMaxWidth()
+                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)

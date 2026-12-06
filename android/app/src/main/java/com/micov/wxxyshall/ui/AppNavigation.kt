@@ -11,13 +11,19 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -28,13 +34,17 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -258,7 +269,25 @@ private fun MainNavigation(
         val wide = maxWidth >= 600.dp
         Row(Modifier.fillMaxSize()) {
             if (wide && showBottomBar) {
-                NavigationRail {
+                NavigationRail(
+                    modifier = Modifier.fillMaxHeight(),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "电",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 17.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
                     BOTTOM_DESTINATIONS.forEach { destination ->
                         NavigationRailItem(
                             selected =
@@ -276,6 +305,17 @@ private fun MainNavigation(
                                 )
                             },
                             label = { Text(destination.label) },
+                            colors =
+                                NavigationRailItemDefaults.colors(
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedIconColor =
+                                        MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unselectedIconColor =
+                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor =
+                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
                         )
                     }
                 }
@@ -286,7 +326,10 @@ private fun MainNavigation(
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
                     if (showBottomBar && !wide) {
-                        NavigationBar {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp,
+                        ) {
                             BOTTOM_DESTINATIONS.forEach { destination ->
                                 val selected =
                                     mainPager.currentPage ==
@@ -306,6 +349,19 @@ private fun MainNavigation(
                                         )
                                     },
                                     label = { Text(destination.label) },
+                                    colors =
+                                        NavigationBarItemDefaults.colors(
+                                            indicatorColor =
+                                                MaterialTheme.colorScheme.primaryContainer,
+                                            selectedIconColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                            selectedTextColor =
+                                                MaterialTheme.colorScheme.onSurface,
+                                            unselectedIconColor =
+                                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor =
+                                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
                                 )
                             }
                         }
@@ -336,6 +392,18 @@ private fun MainNavigation(
                                                         target.room,
                                                     )
                                                 )
+                                            },
+                                            onRecharge = { target ->
+                                                navController.navigate(
+                                                    Routes.recharge(
+                                                        target.campus,
+                                                        target.building,
+                                                        target.room,
+                                                    )
+                                                )
+                                            },
+                                            onHistory = { target ->
+                                                navController.navigate(Routes.readings(target.key))
                                             },
                                             onAdd = { navController.navigate(Routes.editRoom()) },
                                         )

@@ -40,6 +40,7 @@ private data class ChartModel(
     val spanX: Float,
     val spanY: Float,
     val latestValue: Float,
+    val forecastPoints: List<ChartPoint>,
 )
 
 @Composable
@@ -47,8 +48,13 @@ fun BalanceChart(
     readings: List<Reading>,
     modifier: Modifier = Modifier,
     lowBalanceThreshold: Double? = null,
+    forecastDailyUsage: Double? = null,
+    forecastDays: Int = 10,
 ) {
-    val model = remember(readings) { buildChartModel(readings) }
+    val model =
+        remember(readings, forecastDailyUsage, forecastDays) {
+            buildChartModel(readings, forecastDailyUsage, forecastDays)
+        }
     if (model == null) {
         Box(
             modifier = modifier
@@ -67,6 +73,7 @@ fun BalanceChart(
 
     val lineColor = MaterialTheme.colorScheme.primary
     val fillColor = lineColor.copy(alpha = 0.12f)
+    val forecastColor = MaterialTheme.colorScheme.secondary
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val thresholdColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
     val chartDescription = remember(model, lowBalanceThreshold) {
@@ -76,6 +83,9 @@ fun BalanceChart(
             append("最低 ${formatBalance(model.rawMin.toDouble())} 千瓦时，")
             append("最高 ${formatBalance(model.rawMax.toDouble())} 千瓦时，")
             append("最新 ${formatBalance(model.latestValue.toDouble())} 千瓦时")
+            if (model.forecastPoints.isNotEmpty()) {
+                append("，另有 ${model.forecastPoints.size} 天预测走势")
+            }
             lowBalanceThreshold?.let { threshold ->
                 append("，低余额阈值 ${formatBalance(threshold)} 千瓦时")
             }
@@ -143,6 +153,22 @@ fun BalanceChart(
                     val thresholdY = lowBalanceThreshold?.toFloat()
                         ?.takeIf { it in model.minY..model.maxY }
                         ?.let { bottom - (it - model.minY) / model.spanY * chartHeight }
+                    val forecastMapped =
+                        model.forecastPoints.map { point ->
+                            Offset(
+                                x = left + point.offsetSeconds / model.spanX * chartWidth,
+                                y = bottom - (point.surplus - model.minY) / model.spanY * chartHeight,
+                            )
+                        }
+                    val forecastPath =
+                        if (forecastMapped.isNotEmpty()) {
+                            Path().apply {
+                                moveTo(mapped.last().x, mapped.last().y)
+                                forecastMapped.forEach { lineTo(it.x, it.y) }
+                            }
+                        } else {
+                            null
+                        }
                     val dashEffect = PathEffect.dashPathEffect(
                         floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
                         0f,
@@ -172,6 +198,22 @@ fun BalanceChart(
                         }
                         drawPath(fillPath, fillColor)
                         drawPath(path = linePath, color = lineColor, style = stroke)
+                        forecastPath?.let {
+                            drawPath(
+                                path = it,
+                                color = forecastColor,
+                                style =
+                                    Stroke(
+                                        width = 2.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round,
+                                        pathEffect =
+                                            PathEffect.dashPathEffect(
+                                                floatArrayOf(6.dp.toPx(), 4.dp.toPx())
+                                            ),
+                                    ),
+                            )
+                        }
                         drawCircle(
                             color = lineColor,
                             radius = dotRadiusPx,
@@ -192,9 +234,19 @@ fun BalanceChart(
             )
             if (lowBalanceThreshold != null) {
                 Text(
-                    text = "阈值 ${formatBalance(lowBalanceThreshold)} kWh",
+                    text =
+                        if (model.forecastPoints.isEmpty()) {
+                            "阈值 ${formatBalance(lowBalanceThreshold)} kWh"
+                        } else {
+                            "实线历史 · 虚线预测"
+                        },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color =
+                        if (model.forecastPoints.isEmpty()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                 )
             }
             Text(
@@ -206,7 +258,11 @@ fun BalanceChart(
     }
 }
 
-private fun buildChartModel(readings: List<Reading>): ChartModel? {
+private fun buildChartModel(
+    readings: List<Reading>,
+    forecastDailyUsage: Double?,
+    forecastDays: Int,
+): ChartModel? {
     val valid = readings.mapNotNull { reading ->
         reading.surplusCharge?.let { reading.epoch to it.toFloat() }
     }
@@ -222,9 +278,28 @@ private fun buildChartModel(readings: List<Reading>): ChartModel? {
     val rawMin = points.minOf { it.surplus }
     val rawMax = points.maxOf { it.surplus }
     val extra = max((rawMax - rawMin) * 0.12f, 1f)
-    val minY = (rawMin - extra).coerceAtLeast(0f)
-    val maxY = rawMax + extra
-    val spanX = max((lastEpoch - firstEpoch).toFloat(), 1f)
+    val forecast =
+        if (forecastDailyUsage != null && forecastDailyUsage > 0.01 && forecastDays > 0) {
+            val span = max((lastEpoch - firstEpoch).toFloat(), 1f)
+            val step = span / max(points.size - 1, 1).coerceAtMost(10)
+            (1..forecastDays).map { day ->
+                ChartPoint(
+                    offsetSeconds = span + step * day,
+                    surplus = (valid.last().second - forecastDailyUsage.toFloat() * day).coerceAtLeast(0f),
+                )
+            }
+        } else {
+            emptyList()
+        }
+    val forecastMin = forecast.minOfOrNull { it.surplus } ?: rawMin
+    val forecastMax = forecast.maxOfOrNull { it.surplus } ?: rawMax
+    val minY = (minOf(rawMin, forecastMin) - extra).coerceAtLeast(0f)
+    val maxY = maxOf(rawMax + extra, forecastMax, valid.last().second)
+    val spanX =
+        max(
+            forecast.lastOrNull()?.offsetSeconds ?: (lastEpoch - firstEpoch).toFloat(),
+            1f,
+        )
     val spanY = max(maxY - minY, 1f)
     return ChartModel(
         points = points,
@@ -237,5 +312,6 @@ private fun buildChartModel(readings: List<Reading>): ChartModel? {
         spanX = spanX,
         spanY = spanY,
         latestValue = points.last().surplus,
+        forecastPoints = forecast,
     )
 }
