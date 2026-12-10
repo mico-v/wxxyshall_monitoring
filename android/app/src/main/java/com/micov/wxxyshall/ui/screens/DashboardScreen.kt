@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,7 +51,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkInfo
 import com.micov.wxxyshall.domain.Reading
 import com.micov.wxxyshall.domain.Target
-import com.micov.wxxyshall.domain.UsageAnalytics
 import com.micov.wxxyshall.domain.UsageSummary
 import com.micov.wxxyshall.ui.AppViewModel
 import com.micov.wxxyshall.ui.components.AppFilterChip
@@ -69,6 +67,8 @@ import com.micov.wxxyshall.ui.components.StatusPill
 import com.micov.wxxyshall.ui.components.UsageBarChart
 import com.micov.wxxyshall.ui.components.formatBalance
 import com.micov.wxxyshall.ui.components.formatDateTime
+import com.micov.wxxyshall.ui.components.formatPowerKw
+import com.micov.wxxyshall.ui.components.formatRelativeTime
 import com.micov.wxxyshall.ui.components.formatSigned
 import com.micov.wxxyshall.ui.components.formatTime
 import java.time.Instant
@@ -79,6 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private val POWER_OFF_FORMATTER = DateTimeFormatter.ofPattern("M月d日")
+private val SHORT_DAY_FORMATTER = DateTimeFormatter.ofPattern("MM-dd")
 private val BALANCE_DAY_FILTERS = listOf(7 to "7天", 30 to "30天", 90 to "90天", 0 to "全部")
 private val ENERGY_DAY_FILTERS = listOf(7 to "近7天", 14 to "近14天", 30 to "近30天")
 
@@ -95,7 +96,7 @@ fun DashboardScreen(
     val session by viewModel.session.collectAsStateWithLifecycle()
     val work by viewModel.collectionWork.collectAsStateWithLifecycle()
     val collection by viewModel.collectionStatus.collectAsStateWithLifecycle()
-    val activeWork = work.firstOrNull { !it.state.isFinished }
+    val activeWork = remember(work) { work.firstOrNull { !it.state.isFinished } }
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var balanceDays by rememberSaveable { mutableIntStateOf(30) }
     var energyDays by rememberSaveable { mutableIntStateOf(14) }
@@ -111,19 +112,21 @@ fun DashboardScreen(
         remember(selected?.key, lookbackDays) {
             selected?.let { viewModel.chartReadings(it.key, lookbackDays) }
         }
-    val emptyFlow = remember { MutableStateFlow(emptyList<Reading>()) }
-    val analyticsReadings by (chartFlow ?: emptyFlow).collectAsStateWithLifecycle()
-    val currentReading = selected?.let { latest[it.key] }
-    val summary =
-        remember(analyticsReadings, currentReading?.surplusCharge) {
-            UsageAnalytics.summarize(analyticsReadings, currentReading?.surplusCharge)
+    val summaryFlow =
+        remember(selected?.key, lookbackDays) {
+            selected?.let { viewModel.usageSummary(it.key, lookbackDays) }
         }
+    val emptyReadingsFlow = remember { MutableStateFlow(emptyList<Reading>()) }
+    val emptySummaryFlow = remember { MutableStateFlow(UsageSummary()) }
+    val analyticsReadings by (chartFlow ?: emptyReadingsFlow).collectAsStateWithLifecycle()
+    val summary by (summaryFlow ?: emptySummaryFlow).collectAsStateWithLifecycle()
+    val currentReading = selected?.let { latest[it.key] }
     val visibleReadings =
         remember(analyticsReadings, balanceDays) {
             if (balanceDays == 0) {
                 analyticsReadings
             } else {
-                val cutoff = System.currentTimeMillis() / 1000 - balanceDays * 86_400L
+                val cutoff = System.currentTimeMillis() / 1_000L - balanceDays * 86_400L
                 analyticsReadings.filter { it.epoch >= cutoff }
             }
         }
@@ -134,11 +137,18 @@ fun DashboardScreen(
                 value = System.currentTimeMillis()
             }
         }
-    fun stale(target: Target): Boolean =
-        latest[target.key]?.let {
-            now / 1000 - it.epoch > maxOf(30 * 60L, target.pollIntervalMinutes * 120L)
-        } ?: true
-    val staleCount = targets.count(::stale)
+    val staleKeys =
+        remember(targets, latest, now) {
+            val nowSec = now / 1_000L
+            targets
+                .filter { target ->
+                    val reading = latest[target.key]
+                    reading == null ||
+                        nowSec - reading.epoch > maxOf(30 * 60L, target.pollIntervalMinutes * 120L)
+                }
+                .mapTo(HashSet()) { it.key }
+        }
+    val staleCount = staleKeys.size
     val lowCount =
         remember(targets, latest) {
             targets.count { target ->
@@ -146,21 +156,22 @@ fun DashboardScreen(
                 value != null && value <= target.lowBalanceThreshold
             }
         }
-    val pendingCount = targets.count { latest[it.key]?.surplusCharge == null }
-    val selectedStale = selected?.let(::stale) ?: false
+    val pendingCount =
+        remember(targets, latest) { targets.count { latest[it.key]?.surplusCharge == null } }
+    val selectedStale = selected != null && selected.key in staleKeys
     val recentReadings =
-        remember(analyticsReadings) { analyticsReadings.takeLast(4).reversed() }
-    val recentDailyTotal =
-        remember(summary.daily, energyDays) {
-            summary.daily.takeLast(energyDays).sumOf { it.consumptionKwh }
-        }
-    val highUsageDays =
+        remember(analyticsReadings) { analyticsReadings.takeLast(5).reversed() }
+    val energyStats =
         remember(summary.daily, energyDays) {
             val visible = summary.daily.takeLast(energyDays)
-            val average =
-                visible.map { it.consumptionKwh }.average().takeIf { it.isFinite() } ?: 0.0
-            visible.count { it.consumptionKwh > average * 1.15 }
+            val active = visible.filter { it.intervals > 0 }
+            val total = active.sumOf { it.consumptionKwh }
+            val avg = if (active.isNotEmpty()) total / active.size else 0.0
+            val highDays = if (avg > 0.0) active.count { it.consumptionKwh > avg * 1.15 } else 0
+            Triple(total, avg, highDays)
         }
+    val recentDailyTotal = energyStats.first
+    val highUsageDays = energyStats.third
 
     Scaffold(
         topBar = {
@@ -170,7 +181,7 @@ fun DashboardScreen(
                     selected?.let {
                         "${it.campus} · ${it.building} ${it.room} · " +
                             (currentReading?.let { reading ->
-                                "更新于 ${formatTime(reading.epoch)}"
+                                "${formatRelativeTime(reading.epoch, now)}（${formatTime(reading.epoch)}）"
                             } ?: "等待首次采集")
                     } ?: "添加宿舍开始长期监控",
                 actions = {
@@ -294,6 +305,7 @@ fun DashboardScreen(
                             reading = currentReading,
                             summary = summary,
                             stale = selectedStale,
+                            nowMillis = now,
                             onClick = { onRoom(target) },
                         )
                     }
@@ -327,13 +339,13 @@ fun DashboardScreen(
                                 title = "电量余额与续航预测",
                                 supportingText =
                                     if (summary.averageDailyKwh > 0) {
-                                        "按近 14 日读数推算，日均 ${formatBalance(summary.averageDailyKwh)} kWh"
+                                        "按近 14 日有效区间推算，日均 ${formatBalance(summary.averageDailyKwh)} kWh"
                                     } else {
                                         "积累更多读数后生成日耗和耗尽预测"
                                     },
                                 action = {
                                     StatusPill(
-                                        text = "算法推算",
+                                        text = "${visibleReadings.size} 点",
                                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
@@ -355,13 +367,18 @@ fun DashboardScreen(
                                 modifier = Modifier.padding(vertical = 10.dp),
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                             )
-                            ForecastMetrics(summary = summary)
+                            ForecastMetrics(
+                                readings = visibleReadings,
+                                summary = summary,
+                                currentBalance = currentReading?.surplusCharge,
+                                threshold = target.lowBalanceThreshold,
+                            )
                         }
                     }
                     item(key = "usage-${target.key}", contentType = "chart") {
                         Panel {
                             SectionHeading(
-                                title = "每日用电能耗",
+                                title = "每日用电与负载特征",
                                 supportingText =
                                     if (summary.daily.isEmpty()) {
                                         "至少需要两条有效读数"
@@ -402,12 +419,25 @@ fun DashboardScreen(
                                 maxDays = energyDays,
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             )
+                            if (
+                                summary.peakDaily != null ||
+                                    summary.daytimePowerKw != null ||
+                                    summary.nighttimePowerKw != null
+                            ) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    color =
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                )
+                                LoadInsightsRow(summary = summary)
+                            }
                         }
                     }
                     item(key = "recent-${target.key}", contentType = "recent") {
                         Panel {
                             SectionHeading(
                                 title = "最近电表采样",
+                                supportingText = "点击卡片顶部余额区可查看宿舍完整配置与电表字段",
                                 action = {
                                     TextButton(onClick = { onHistory(target) }) {
                                         Text("全部明细")
@@ -482,6 +512,7 @@ private fun BalanceHero(
     reading: Reading?,
     summary: UsageSummary,
     stale: Boolean,
+    nowMillis: Long,
     onClick: () -> Unit,
 ) {
     val balance = reading?.surplusCharge
@@ -507,6 +538,8 @@ private fun BalanceHero(
             ?.coerceIn(0.04, 1.0)
             ?.toFloat()
             ?: 0.04f
+    val daysToThreshold =
+        summary.estimatedDaysToThreshold(balance, target.lowBalanceThreshold)
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
@@ -544,7 +577,10 @@ private fun BalanceHero(
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = formatBalance(balance),
-                            style = MaterialTheme.typography.displaySmall,
+                            style =
+                                MaterialTheme.typography.displaySmall.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
                             maxLines = 1,
                         )
                         Text(
@@ -564,8 +600,9 @@ private fun BalanceHero(
                                 )
                                 append(" · ")
                                 append(
-                                    reading?.let { "更新于 ${formatTime(it.epoch)}" }
-                                        ?: "尚未采集"
+                                    reading?.let {
+                                        "${formatRelativeTime(it.epoch, nowMillis)} (${formatTime(it.epoch)})"
+                                    } ?: "尚未采集"
                                 )
                             },
                         style = MaterialTheme.typography.labelSmall,
@@ -586,17 +623,22 @@ private fun BalanceHero(
             ) {
                 Text(
                     text =
-                        summary.estimatedDaysRemaining?.let {
-                            "预计可用 ${String.format(Locale.US, "%.1f", it)} 天" +
-                                summary.projectedEmptyEpoch
-                                    ?.let { epoch ->
-                                        val date =
-                                            Instant.ofEpochSecond(epoch)
-                                                .atZone(ZoneId.systemDefault())
-                                                .format(POWER_OFF_FORMATTER)
-                                        " · 约 $date 耗尽"
-                                    }
-                                    .orEmpty()
+                        summary.estimatedDaysRemaining?.let { days ->
+                            buildString {
+                                append("预计可用 ${String.format(Locale.US, "%.1f", days)} 天")
+                                summary.projectedEmptyEpoch?.let { epoch ->
+                                    val date =
+                                        Instant.ofEpochSecond(epoch)
+                                            .atZone(ZoneId.systemDefault())
+                                            .format(POWER_OFF_FORMATTER)
+                                    append(" · 约 $date 耗尽")
+                                }
+                                if (daysToThreshold != null && daysToThreshold > 0.0) {
+                                    append(
+                                        "（约 ${String.format(Locale.US, "%.1f", daysToThreshold)} 天达警戒）"
+                                    )
+                                }
+                            }
                         } ?: "累计更多读数后可预测续航",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
@@ -627,39 +669,62 @@ private fun BalanceHero(
 
 @Composable
 private fun MetricsGrid(target: Target, summary: UsageSummary) {
+    val todayHint =
+        when {
+            summary.yesterdayConsumptionKwh != null ->
+                "昨日 ${formatBalance(summary.yesterdayConsumptionKwh)} kWh"
+            summary.averageDailyKwh > 0.01 -> {
+                val pct = ((summary.todayConsumptionKwh / summary.averageDailyKwh) * 100).toInt()
+                "占日均约 $pct%"
+            }
+            else -> "按相邻读数推算"
+        }
+    val averageHint =
+        if (summary.last7DaysAverageDailyKwh > 0.01) {
+            "近 7 日日均 ${formatBalance(summary.last7DaysAverageDailyKwh)} kWh"
+        } else {
+            "近 14 日有效区间"
+        }
+    val powerHint =
+        when {
+            summary.averagePowerKw != null && summary.peakPowerKw != null ->
+                "均 ${String.format(Locale.US, "%.2f", summary.averagePowerKw)} · 峰 ${String.format(Locale.US, "%.2f", summary.peakPowerKw)} kW"
+            else -> "每 ${target.pollIntervalMinutes} 分钟采集"
+        }
+    val rechargeHint =
+        if (summary.lastRechargeEpoch != null) {
+            val amount = summary.lastRechargeKwh?.let { "+${formatBalance(it)} · " }.orEmpty()
+            "${amount}已耗 ${formatBalance(summary.consumptionSinceRechargeKwh)} kWh"
+        } else {
+            "现有读数未发现充值跳变"
+        }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricTile(
                 label = "今日已用电",
                 value = "${formatBalance(summary.todayConsumptionKwh)} kWh",
-                supportingText = "按相邻读数推算",
+                supportingText = todayHint,
                 modifier = Modifier.weight(1f),
             )
             MetricTile(
-                label = "算法日均耗电",
+                label = "14 日日均耗电",
                 value = "${formatBalance(summary.averageDailyKwh)} kWh",
-                supportingText = "近 14 日有效区间",
+                supportingText = averageHint,
                 modifier = Modifier.weight(1f),
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricTile(
                 label = "当前推算功率",
-                value = summary.latestPowerKw?.let {
-                    "${String.format(Locale.US, "%.2f", it)} kW"
-                } ?: "—",
-                supportingText = "每 ${target.pollIntervalMinutes} 分钟采集",
+                value = formatPowerKw(summary.latestPowerKw),
+                supportingText = powerHint,
                 modifier = Modifier.weight(1f),
             )
             MetricTile(
                 label = "距上次充值",
                 value = summary.daysSinceRecharge?.let { "$it 天" } ?: "暂无记录",
-                supportingText =
-                    if (summary.lastRechargeEpoch != null) {
-                        "本周期已耗 ${formatBalance(summary.consumptionSinceRechargeKwh)} kWh"
-                    } else {
-                        "现有读数未发现充值跳变"
-                    },
+                supportingText = rechargeHint,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -683,16 +748,35 @@ private fun RangeChips(options: List<Pair<Int, String>>, selected: Int, onSelect
 }
 
 @Composable
-private fun ForecastMetrics(summary: UsageSummary) {
-    val visibleDaily = summary.daily.takeLast(30)
-    val minBalance = visibleDaily.mapNotNull { it.endBalance }.minOrNull()
-    val maxBalance = visibleDaily.mapNotNull { it.endBalance }.maxOrNull()
+private fun ForecastMetrics(
+    readings: List<Reading>,
+    summary: UsageSummary,
+    currentBalance: Double?,
+    threshold: Double,
+) {
+    val rangeStats =
+        remember(readings) {
+            val balances = readings.mapNotNull { it.surplusCharge }
+            balances.maxOrNull() to balances.minOrNull()
+        }
+    val thresholdEpoch = summary.projectedThresholdEpoch(currentBalance, threshold)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        ForecastMetric("区间最高", maxBalance?.let { "${formatBalance(it)} kWh" } ?: "—")
-        ForecastMetric("区间最低", minBalance?.let { "${formatBalance(it)} kWh" } ?: "—")
+        ForecastMetric("区间最高", rangeStats.first?.let { "${formatBalance(it)} kWh" } ?: "—")
+        ForecastMetric("区间最低", rangeStats.second?.let { "${formatBalance(it)} kWh" } ?: "—")
+        ForecastMetric(
+            "预计警戒",
+            when {
+                currentBalance != null && currentBalance <= threshold -> "已触发"
+                thresholdEpoch != null ->
+                    Instant.ofEpochSecond(thresholdEpoch)
+                        .atZone(ZoneId.systemDefault())
+                        .format(POWER_OFF_FORMATTER)
+                else -> "—"
+            },
+        )
         ForecastMetric(
             "预计耗尽",
             summary.projectedEmptyEpoch?.let { epoch ->
@@ -705,6 +789,29 @@ private fun ForecastMetrics(summary: UsageSummary) {
 }
 
 @Composable
+private fun LoadInsightsRow(summary: UsageSummary) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        ForecastMetric(
+            "峰值日",
+            summary.peakDaily?.let {
+                "${it.day.format(SHORT_DAY_FORMATTER)} · ${formatBalance(it.consumptionKwh)}"
+            } ?: "—",
+        )
+        ForecastMetric(
+            "谷值日",
+            summary.minDaily?.let {
+                "${it.day.format(SHORT_DAY_FORMATTER)} · ${formatBalance(it.consumptionKwh)}"
+            } ?: "—",
+        )
+        ForecastMetric("昼间均功率", formatPowerKw(summary.daytimePowerKw))
+        ForecastMetric("夜间均功率", formatPowerKw(summary.nighttimePowerKw))
+    }
+}
+
+@Composable
 private fun ForecastMetric(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -712,7 +819,11 @@ private fun ForecastMetric(label: String, value: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(text = value, style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
     }
 }
 
@@ -732,12 +843,12 @@ private fun RecentReadingRow(reading: Reading, previous: Reading?) {
         Column(Modifier.weight(1f)) {
             Text(
                 text = formatDateTime(reading.epoch),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "电表累计 ${formatBalance(reading.totalUsage)} kWh",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.width(6.dp))
@@ -745,7 +856,7 @@ private fun RecentReadingRow(reading: Reading, previous: Reading?) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = delta?.let { formatSigned(it) } ?: "—",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color =
                         when {
                             delta == null -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -758,7 +869,7 @@ private fun RecentReadingRow(reading: Reading, previous: Reading?) {
         }
         Text(
             text = "${formatBalance(reading.surplusCharge)} kWh",
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
         )
     }
 }

@@ -1,5 +1,7 @@
 package com.micov.wxxyshall.ui.components
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -21,16 +27,34 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.micov.wxxyshall.domain.Reading
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import kotlin.math.max
 
-private data class ChartPoint(val offsetSeconds: Float, val surplus: Float)
+private val FORECAST_DATE_FORMATTER = DateTimeFormatter.ofPattern("M月d日")
+
+private data class ChartPoint(
+    val epoch: Long,
+    val offsetSeconds: Float,
+    val surplus: Float,
+    val totalUsage: Double?,
+    val isForecast: Boolean = false,
+)
 
 private data class ChartModel(
     val points: List<ChartPoint>,
+    val forecastPoints: List<ChartPoint>,
+    val allPoints: List<ChartPoint>,
     val firstEpoch: Long,
     val lastEpoch: Long,
     val rawMin: Float,
@@ -40,7 +64,6 @@ private data class ChartModel(
     val spanX: Float,
     val spanY: Float,
     val latestValue: Float,
-    val forecastPoints: List<ChartPoint>,
 )
 
 @Composable
@@ -49,7 +72,7 @@ fun BalanceChart(
     modifier: Modifier = Modifier,
     lowBalanceThreshold: Double? = null,
     forecastDailyUsage: Double? = null,
-    forecastDays: Int = 10,
+    forecastDays: Int = 7,
 ) {
     val model =
         remember(readings, forecastDailyUsage, forecastDays) {
@@ -71,11 +94,18 @@ fun BalanceChart(
         return
     }
 
+    val haptic = LocalHapticFeedback.current
+    var selectedAllIndex by remember(model) { mutableStateOf<Int?>(null) }
+    val selectedPoint = selectedAllIndex?.let { model.allPoints.getOrNull(it) }
+    val previousPoint =
+        selectedAllIndex?.takeIf { it > 0 }?.let { model.allPoints.getOrNull(it - 1) }
+
     val lineColor = MaterialTheme.colorScheme.primary
     val fillColor = lineColor.copy(alpha = 0.12f)
     val forecastColor = MaterialTheme.colorScheme.secondary
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val thresholdColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+    val highlightColor = MaterialTheme.colorScheme.tertiary
     val chartDescription = remember(model, lowBalanceThreshold) {
         buildString {
             append("剩余电量曲线，共 ${model.points.size} 个采样点，")
@@ -97,26 +127,189 @@ fun BalanceChart(
             .fillMaxWidth()
             .clearAndSetSemantics { contentDescription = chartDescription },
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+        // Fixed-height header strip prevents vertical layout jitter when scrubbing.
+        Box(
+            modifier = Modifier.fillMaxWidth().height(34.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "最高 ${formatBalance(model.rawMax.toDouble())} kWh",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "最低 ${formatBalance(model.rawMin.toDouble())} kWh",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (selectedPoint != null) {
+                val delta =
+                    if (!selectedPoint.isForecast && previousPoint != null && !previousPoint.isForecast) {
+                        (selectedPoint.surplus - previousPoint.surplus).toDouble()
+                    } else {
+                        null
+                    }
+                val timeLabel =
+                    if (selectedPoint.isForecast) {
+                        val date =
+                            Instant.ofEpochSecond(selectedPoint.epoch)
+                                .atZone(ZoneId.systemDefault())
+                                .format(FORECAST_DATE_FORMATTER)
+                        "预计 $date"
+                    } else {
+                        formatDateTime(selectedPoint.epoch)
+                    }
+                Surface(
+                    color =
+                        if (selectedPoint.isForecast) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    shape = MaterialTheme.shapes.extraSmall,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = timeLabel,
+                            style =
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                            color =
+                                if (selectedPoint.isForecast) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text =
+                                buildString {
+                                    if (selectedPoint.isForecast) append("约 ")
+                                    append("${formatBalance(selectedPoint.surplus.toDouble())} kWh")
+                                    if (delta != null) {
+                                        append(" (${formatSigned(delta)})")
+                                    } else if (selectedPoint.totalUsage != null) {
+                                        append(" · 累计 ${formatBalance(selectedPoint.totalUsage)}")
+                                    }
+                                },
+                            style =
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                            color =
+                                if (selectedPoint.isForecast) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "最高 ${formatBalance(model.rawMax.toDouble())} kWh",
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "点按或左右滑动查看数值",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
+                    Text(
+                        text = "最低 ${formatBalance(model.rawMin.toDouble())} kWh",
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(188.dp)
+                .pointerInput(model) {
+                    fun nearestIndex(touchX: Float): Int {
+                        val left = 8.dp.toPx()
+                        val right = size.width - 8.dp.toPx()
+                        val chartWidth = max(right - left, 1f)
+                        val targetOffsetSeconds =
+                            ((touchX - left) / chartWidth).coerceIn(0f, 1f) * model.spanX
+                        var nearest = 0
+                        var bestDist = Float.MAX_VALUE
+                        val all = model.allPoints
+                        for (i in all.indices) {
+                            val d = abs(all[i].offsetSeconds - targetOffsetSeconds)
+                            if (d < bestDist) {
+                                bestDist = d
+                                nearest = i
+                            }
+                        }
+                        return nearest
+                    }
+
+                    detectTapGestures { offset ->
+                        val nearest = nearestIndex(offset.x)
+                        val next = if (selectedAllIndex == nearest) null else nearest
+                        selectedAllIndex = next
+                        if (next != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+                .pointerInput(model) {
+                    fun nearestIndex(touchX: Float): Int {
+                        val left = 8.dp.toPx()
+                        val right = size.width - 8.dp.toPx()
+                        val chartWidth = max(right - left, 1f)
+                        val targetOffsetSeconds =
+                            ((touchX - left) / chartWidth).coerceIn(0f, 1f) * model.spanX
+                        var nearest = 0
+                        var bestDist = Float.MAX_VALUE
+                        val all = model.allPoints
+                        for (i in all.indices) {
+                            val d = abs(all[i].offsetSeconds - targetOffsetSeconds)
+                            if (d < bestDist) {
+                                bestDist = d
+                                nearest = i
+                            }
+                        }
+                        return nearest
+                    }
+
+                    var lastHapticTime = 0L
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val nearest = nearestIndex(offset.x)
+                            if (selectedAllIndex != nearest) {
+                                selectedAllIndex = nearest
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                lastHapticTime = System.nanoTime()
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val nearest = nearestIndex(change.position.x)
+                            if (selectedAllIndex != nearest) {
+                                selectedAllIndex = nearest
+                                val now = System.nanoTime()
+                                if (now - lastHapticTime > 45_000_000L) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    lastHapticTime = now
+                                }
+                            }
+                        },
+                    )
+                }
                 .drawWithCache {
                     val left = 8.dp.toPx()
                     val right = size.width - 8.dp.toPx()
@@ -131,6 +324,14 @@ fun BalanceChart(
                             y = bottom - (point.surplus - model.minY) / model.spanY * chartHeight,
                         )
                     }
+                    val forecastMapped =
+                        model.forecastPoints.map { point ->
+                            Offset(
+                                x = left + point.offsetSeconds / model.spanX * chartWidth,
+                                y = bottom - (point.surplus - model.minY) / model.spanY * chartHeight,
+                            )
+                        }
+                    val allMapped = mapped + forecastMapped
                     val linePath = Path().apply {
                         moveTo(mapped.first().x, mapped.first().y)
                         for (i in 1 until mapped.size) {
@@ -148,18 +349,23 @@ fun BalanceChart(
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
                     )
+                    val dashEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
+                        0f,
+                    )
+                    val forecastStroke = Stroke(
+                        width = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = dashEffect,
+                    )
                     val gridStrokePx = 1.dp.toPx()
                     val dotRadiusPx = 4.dp.toPx()
+                    val selectedOuterRadiusPx = 8.dp.toPx()
+                    val selectedInnerRadiusPx = 4.5.dp.toPx()
                     val thresholdY = lowBalanceThreshold?.toFloat()
                         ?.takeIf { it in model.minY..model.maxY }
                         ?.let { bottom - (it - model.minY) / model.spanY * chartHeight }
-                    val forecastMapped =
-                        model.forecastPoints.map { point ->
-                            Offset(
-                                x = left + point.offsetSeconds / model.spanX * chartWidth,
-                                y = bottom - (point.surplus - model.minY) / model.spanY * chartHeight,
-                            )
-                        }
                     val forecastPath =
                         if (forecastMapped.isNotEmpty()) {
                             Path().apply {
@@ -169,15 +375,13 @@ fun BalanceChart(
                         } else {
                             null
                         }
-                    val dashEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
-                        0f,
-                    )
                     val gridYs = FloatArray(4) { index ->
                         top + chartHeight * index / 3f
                     }
                     val lastPoint = mapped.last()
+                    val historyCount = mapped.size
 
+                    // Read selectedAllIndex ONLY inside onDrawBehind so scrubbing never rebuilds Paths.
                     onDrawBehind {
                         for (y in gridYs) {
                             drawLine(
@@ -202,16 +406,7 @@ fun BalanceChart(
                             drawPath(
                                 path = it,
                                 color = forecastColor,
-                                style =
-                                    Stroke(
-                                        width = 2.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round,
-                                        pathEffect =
-                                            PathEffect.dashPathEffect(
-                                                floatArrayOf(6.dp.toPx(), 4.dp.toPx())
-                                            ),
-                                    ),
+                                style = forecastStroke,
                             )
                         }
                         drawCircle(
@@ -219,6 +414,28 @@ fun BalanceChart(
                             radius = dotRadiusPx,
                             center = lastPoint,
                         )
+                        val activeIdx = selectedAllIndex
+                        val pt = activeIdx?.let { allMapped.getOrNull(it) }
+                        if (pt != null) {
+                            val accent = if (activeIdx >= historyCount) forecastColor else highlightColor
+                            drawLine(
+                                color = accent.copy(alpha = 0.55f),
+                                start = Offset(pt.x, top),
+                                end = Offset(pt.x, bottom),
+                                strokeWidth = gridStrokePx * 1.2f,
+                                pathEffect = dashEffect,
+                            )
+                            drawCircle(
+                                color = accent.copy(alpha = 0.24f),
+                                radius = selectedOuterRadiusPx,
+                                center = pt,
+                            )
+                            drawCircle(
+                                color = accent,
+                                radius = selectedInnerRadiusPx,
+                                center = pt,
+                            )
+                        }
                     }
                 },
         )
@@ -229,7 +446,7 @@ fun BalanceChart(
         ) {
             Text(
                 text = formatDateTime(model.firstEpoch),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (lowBalanceThreshold != null) {
@@ -251,7 +468,7 @@ fun BalanceChart(
             }
             Text(
                 text = formatDateTime(model.lastEpoch),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -264,28 +481,38 @@ private fun buildChartModel(
     forecastDays: Int,
 ): ChartModel? {
     val valid = readings.mapNotNull { reading ->
-        reading.surplusCharge?.let { reading.epoch to it.toFloat() }
+        reading.surplusCharge?.let { reading }
     }
     if (valid.size < 2) return null
-    val firstEpoch = valid.first().first
-    val lastEpoch = valid.last().first
-    val points = valid.map { (epoch, surplus) ->
+    val firstEpoch = valid.first().epoch
+    val lastEpoch = valid.last().epoch
+    val points = valid.map { reading ->
         ChartPoint(
-            offsetSeconds = (epoch - firstEpoch).toFloat(),
-            surplus = surplus,
+            epoch = reading.epoch,
+            offsetSeconds = (reading.epoch - firstEpoch).toFloat(),
+            surplus = reading.surplusCharge!!.toFloat(),
+            totalUsage = reading.totalUsage,
+            isForecast = false,
         )
     }
     val rawMin = points.minOf { it.surplus }
     val rawMax = points.maxOf { it.surplus }
     val extra = max((rawMax - rawMin) * 0.12f, 1f)
+    val historySpan = max((lastEpoch - firstEpoch).toFloat(), 1f)
     val forecast =
         if (forecastDailyUsage != null && forecastDailyUsage > 0.01 && forecastDays > 0) {
-            val span = max((lastEpoch - firstEpoch).toFloat(), 1f)
-            val step = span / max(points.size - 1, 1).coerceAtMost(10)
+            val maxForecastSpan = historySpan * 0.35f
+            val realForecastSpan = forecastDays * 86_400f
+            val effectiveDayStep = minOf(realForecastSpan, maxForecastSpan) / forecastDays
             (1..forecastDays).map { day ->
                 ChartPoint(
-                    offsetSeconds = span + step * day,
-                    surplus = (valid.last().second - forecastDailyUsage.toFloat() * day).coerceAtLeast(0f),
+                    epoch = lastEpoch + day * 86_400L,
+                    offsetSeconds = historySpan + effectiveDayStep * day,
+                    surplus =
+                        (points.last().surplus - forecastDailyUsage.toFloat() * day)
+                            .coerceAtLeast(0f),
+                    totalUsage = null,
+                    isForecast = true,
                 )
             }
         } else {
@@ -294,15 +521,13 @@ private fun buildChartModel(
     val forecastMin = forecast.minOfOrNull { it.surplus } ?: rawMin
     val forecastMax = forecast.maxOfOrNull { it.surplus } ?: rawMax
     val minY = (minOf(rawMin, forecastMin) - extra).coerceAtLeast(0f)
-    val maxY = maxOf(rawMax + extra, forecastMax, valid.last().second)
-    val spanX =
-        max(
-            forecast.lastOrNull()?.offsetSeconds ?: (lastEpoch - firstEpoch).toFloat(),
-            1f,
-        )
+    val maxY = maxOf(rawMax + extra, forecastMax, points.last().surplus)
+    val spanX = max(forecast.lastOrNull()?.offsetSeconds ?: historySpan, 1f)
     val spanY = max(maxY - minY, 1f)
     return ChartModel(
         points = points,
+        forecastPoints = forecast,
+        allPoints = points + forecast,
         firstEpoch = firstEpoch,
         lastEpoch = lastEpoch,
         rawMin = rawMin,
@@ -312,6 +537,5 @@ private fun buildChartModel(
         spanX = spanX,
         spanY = spanY,
         latestValue = points.last().surplus,
-        forecastPoints = forecast,
     )
 }

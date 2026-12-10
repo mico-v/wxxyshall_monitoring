@@ -86,3 +86,11 @@ data class ReadingLiteProjection(
     val surplusCharge: Double?,
     val totalUsage: Double?,
 )
+
+data class TargetLatestReadingProjection(
+    val id: Long,
+    val targetKey: String,
+    val epoch: Long,
+    val surplusCharge: Double?,
+    val totalUsage: Double?,
+)

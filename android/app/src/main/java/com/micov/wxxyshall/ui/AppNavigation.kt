@@ -75,6 +75,7 @@ import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.micov.wxxyshall.MainActivity
 import com.micov.wxxyshall.ui.components.MainTabPager
+import com.micov.wxxyshall.ui.screens.AboutScreen
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
 import com.micov.wxxyshall.ui.screens.DashboardScreen
 import com.micov.wxxyshall.ui.screens.LoginScreen
@@ -96,6 +97,7 @@ private object Routes {
     const val RECHARGE = "recharge?campus={campus}&building={building}&room={room}"
     const val READINGS = "readings?key={key}"
     const val ORDER_DETAIL = "order?orderId={orderId}"
+    const val ABOUT = "about"
 
     fun room(campus: String, building: String, room: String): String =
         "room?campus=${android.net.Uri.encode(campus)}" +
@@ -418,7 +420,11 @@ private fun MainNavigation(
                                                 )
                                             },
                                         )
-                                    2 -> SettingsScreen(viewModel)
+                                    2 ->
+                                        SettingsScreen(
+                                            viewModel = viewModel,
+                                            onAbout = { navController.navigate(Routes.ABOUT) },
+                                        )
                                 }
                             }
                         }
@@ -583,6 +589,9 @@ private fun MainNavigation(
                                 orderId = entry.arguments?.getString("orderId").orEmpty(),
                                 onBack = { navController.popBackStack() },
                             )
+                        }
+                        composable(Routes.ABOUT) {
+                            AboutScreen(onBack = { navController.popBackStack() })
                         }
                     }
                 }

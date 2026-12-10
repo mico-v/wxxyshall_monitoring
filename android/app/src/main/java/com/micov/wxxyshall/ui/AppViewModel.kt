@@ -21,6 +21,8 @@ import com.micov.wxxyshall.domain.SchoolSession
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.domain.TargetDraft
 import com.micov.wxxyshall.domain.ThemeMode
+import com.micov.wxxyshall.domain.UsageAnalytics
+import com.micov.wxxyshall.domain.UsageSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,8 +31,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -90,6 +94,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val optionLocks = mutableMapOf<String, Mutex>()
     private val recentFlows = mutableMapOf<String, StateFlow<List<Reading>>>()
     private val chartFlows = mutableMapOf<Pair<String, Int>, StateFlow<List<Reading>>>()
+    private val usageSummaryFlows = mutableMapOf<Pair<String, Int>, StateFlow<UsageSummary>>()
     private val summaryFlows = mutableMapOf<Pair<String, Int>, StateFlow<ReadingTableSummary>>()
 
     val targets: StateFlow<List<Target>> =
@@ -119,7 +124,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     clearOrdersCache()
                     _optionSnapshots.value = emptyMap()
                     if (next != null && next.sno.isNotBlank()) {
-                        val saved = container.schoolDisplayCache.read(next.sno)
+                        val saved =
+                            withContext(Dispatchers.IO) {
+                                container.schoolDisplayCache.read(next.sno)
+                            }
                         restoreDisplayCache(saved)
                     }
                     if (previous != null && next == null && !explicitLogout) {
@@ -251,6 +259,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .chart(targetKey, days)
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
         }
+
+    fun usageSummary(targetKey: String, days: Int): StateFlow<UsageSummary> =
+        usageSummaryFlows.getOrPut(targetKey to days) {
+            combine(chartReadings(targetKey, days), latestReadings) { readings, latestMap ->
+                    UsageAnalytics.summarize(readings, latestMap[targetKey]?.surplusCharge)
+                }
+                .flowOn(Dispatchers.Default)
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), UsageSummary())
+        }
+
+    suspend fun loadLatestReadingDetail(targetKey: String): Reading? =
+        withContext(Dispatchers.IO) { container.readingRepository.latest(targetKey) }
 
     suspend fun exportReadingsCsv(targetKey: String, days: Int): java.io.File =
         withContext(Dispatchers.IO) {

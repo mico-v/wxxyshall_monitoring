@@ -57,6 +57,46 @@ class UsageAnalyticsTest {
         assertEquals(LocalDate.of(1970, 1, 2), summary.daily.last().day)
     }
 
+    @Test
+    fun computesDayNightPowerPeakDaysAndThresholdRunway() {
+        // UTC day 1 (1970-01-01): 02:00-04:00 (night, 1 kWh -> 0.5 kW), 04:00-10:00 (day, 0 kWh), 10:00-12:00 (day, 4 kWh -> 2.0 kW)
+        // Gap 12:00 -> day 2 14:00 (26h > 24h max interval, excluded)
+        // UTC day 2 (1970-01-02): 14:00-16:00 (day, 2 kWh -> 1.0 kW)
+        val readings =
+            listOf(
+                reading(2 * 3_600L, balance = 40.0, total = 100.0),
+                reading(4 * 3_600L, balance = 39.0, total = 100.0),
+                reading(10 * 3_600L, balance = 39.0, total = 100.0),
+                reading(12 * 3_600L, balance = 35.0, total = 100.0),
+                reading(38 * 3_600L, balance = 35.0, total = 100.0),
+                reading(40 * 3_600L, balance = 33.0, total = 100.0),
+            )
+
+        val summary =
+            UsageAnalytics.summarize(
+                readings,
+                currentBalance = 33.0,
+                zoneId = ZoneOffset.UTC,
+            )
+
+        assertEquals(5.0, summary.yesterdayConsumptionKwh ?: 0.0, 0.001)
+        assertEquals(2.0, summary.todayConsumptionKwh, 0.001)
+        assertEquals(7.0, summary.last7DaysConsumptionKwh, 0.001)
+        assertEquals(3.5, summary.averageDailyKwh, 0.001)
+        assertEquals(LocalDate.of(1970, 1, 1), summary.peakDaily?.day)
+        assertEquals(LocalDate.of(1970, 1, 2), summary.minDaily?.day)
+        assertEquals(2.0, summary.peakPowerKw ?: 0.0, 0.001)
+        assertEquals(0.5, summary.nighttimePowerKw ?: 0.0, 0.001)
+        // Daytime intervals: 04:00-10:00 (0 kWh, 6h) + 10:00-12:00 (4 kWh, 2h) + 10:00-12:00 day2 (2 kWh, 2h) = 6 kWh / 10h = 0.6 kW
+        assertEquals(0.6, summary.daytimePowerKw ?: 0.0, 0.001)
+        assertEquals(
+            (33.0 - 10.0) / 3.5,
+            summary.estimatedDaysToThreshold(33.0, 10.0) ?: 0.0,
+            0.001,
+        )
+        assertNotNull(summary.projectedThresholdEpoch(33.0, 10.0))
+    }
+
     private fun reading(epoch: Long, balance: Double, total: Double) =
         Reading(
             surplusCharge = balance,

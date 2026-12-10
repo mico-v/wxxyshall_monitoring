@@ -23,34 +23,37 @@ import kotlinx.serialization.json.Json
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val json = Json { ignoreUnknownKeys = true }
-    val database: AppDatabase =
+    val database: AppDatabase by lazy {
         Room.databaseBuilder(appContext, AppDatabase::class.java, "wxxyshall.db")
             .addMigrations(AppDatabase.MIGRATION_1_2)
             .build()
-    val sessionStore = SecureSessionStore(appContext)
-    val appSettings = AppSettingsStore(appContext)
-    val schoolDisplayCache =
+    }
+    val sessionStore by lazy { SecureSessionStore(appContext) }
+    val appSettings by lazy { AppSettingsStore(appContext) }
+    val schoolDisplayCache by lazy {
         com.micov.wxxyshall.data.cache.SchoolDisplayCache(
             java.io.File(appContext.filesDir, "school-display-cache")
         )
-    val targetRepository = TargetRepository(database.targetDao())
-    val readingRepository = ReadingRepository(database.readingDao(), json)
-    val pendingPaymentRepository = PendingPaymentRepository(database.pendingPaymentDao())
-    private val pacer = RequestPacer()
-    private val notifications = NotificationCoordinator(appContext)
-    private val authAlertStore = AuthAlertStore(appContext)
-    val loginClient = SchoolLoginClient(DEFAULT_BASE_URL, pacer = pacer)
-    val scheduler = CollectionScheduler(appContext)
+    }
+    val targetRepository by lazy { TargetRepository(database.targetDao()) }
+    val readingRepository by lazy { ReadingRepository(database.readingDao(), json) }
+    val pendingPaymentRepository by lazy { PendingPaymentRepository(database.pendingPaymentDao()) }
+    private val pacer by lazy { RequestPacer() }
+    private val notifications by lazy { NotificationCoordinator(appContext) }
+    private val authAlertStore by lazy { AuthAlertStore(appContext) }
+    val loginClient by lazy { SchoolLoginClient(DEFAULT_BASE_URL, pacer = pacer) }
+    val scheduler by lazy { CollectionScheduler(appContext) }
     private val chargeClients = mutableMapOf<String, SchoolChargeClient>()
-    val rechargeRepository =
+    val rechargeRepository by lazy {
         RechargeRepository(
             loadSession = { sessionStore.load() },
             pendingRepository = pendingPaymentRepository,
             chargeClientFactory = { session -> chargeClient(session) },
         )
+    }
 
-    val collectionStatus = com.micov.wxxyshall.collector.CollectionStatusStore(appContext)
-    val collector =
+    val collectionStatus by lazy { com.micov.wxxyshall.collector.CollectionStatusStore(appContext) }
+    val collector by lazy {
         Collector(
             database = database,
             targetRepository = targetRepository,
@@ -62,6 +65,7 @@ class AppContainer(context: Context) {
             notifications = notifications,
             authAlertStore = authAlertStore,
         )
+    }
 
     fun chargeClient(session: SchoolSession): SchoolChargeClient =
         synchronized(chargeClients) {

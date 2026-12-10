@@ -440,3 +440,18 @@ fun formatSigned(value: Double, decimals: Int = 2): String {
     val pattern = "%.${decimals}f"
     return String.format(Locale.US, if (value > 0) "+$pattern" else pattern, value)
 }
+
+fun formatPowerKw(value: Double?): String =
+    value?.let { String.format(Locale.US, "%.2f kW", it) } ?: "—"
+
+fun formatRelativeTime(epochSeconds: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    if (epochSeconds <= 0L) return "尚未采集"
+    val diffSec = (nowMillis / 1_000L - epochSeconds).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "刚刚"
+        diffSec < 3_600L -> "${diffSec / 60L} 分钟前"
+        diffSec < 86_400L -> "${diffSec / 3_600L} 小时前"
+        diffSec < 86_400L * 30L -> "${diffSec / 86_400L} 天前"
+        else -> formatDate(epochSeconds)
+    }
+}

@@ -93,6 +93,7 @@ object Diagnostics {
         application.registerActivityLifecycleCallbacks(
             object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, state: Bundle?) {
+                    val createdAt = SystemClock.elapsedRealtime()
                     event("activity.created", mapOf("operation" to activity.javaClass.simpleName))
                     if (enabledState.value) {
                         val view = activity.window.decorView
@@ -103,11 +104,12 @@ object Diagnostics {
                                 override fun onDraw() {
                                     if (seen) return
                                     seen = true
+                                    val now = SystemClock.elapsedRealtime()
                                     event(
                                         "ui.first_draw",
                                         mapOf(
-                                            "since_app_init_ms" to
-                                                SystemClock.elapsedRealtime() - startedAt
+                                            "since_activity_create_ms" to (now - createdAt),
+                                            "since_app_init_ms" to (now - startedAt),
                                         ),
                                     )
                                     view.post {

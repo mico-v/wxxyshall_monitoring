@@ -40,7 +40,7 @@ class ReadingRepository(private val dao: ReadingDao, private val json: Json = Js
 
     fun observeLatest(): Flow<Map<String, Reading>> =
         dao.observeLatest()
-            .map { rows -> rows.associate { it.targetKey to it.toLiteDomain() } }
+            .map { rows -> rows.associate { it.targetKey to it.toDomain() } }
             .flowOn(Dispatchers.Default)
 
     fun paged(targetKey: String, days: Int, sort: ReadingSort): Flow<PagingData<Reading>> {

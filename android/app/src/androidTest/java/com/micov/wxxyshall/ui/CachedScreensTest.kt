@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.security.SecureSessionStore
+import com.micov.wxxyshall.ui.screens.AboutScreen
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
 import com.micov.wxxyshall.ui.screens.OrdersScreen
 import com.micov.wxxyshall.ui.screens.SettingsScreen
@@ -84,5 +85,13 @@ class CachedScreensTest {
         rule.onNodeWithText("充值身份验证").assertIsDisplayed()
         rule.onNodeWithText("调试").performClick()
         rule.onNodeWithText("Debug 诊断模式").assertIsDisplayed()
+    }
+
+    @Test
+    fun aboutScreenDisplaysProjectAndGithubLinks() {
+        rule.setContent { WxxyshallTheme { AboutScreen(onBack = {}) } }
+        rule.onNodeWithText("关于与项目信息").assertIsDisplayed()
+        rule.onNodeWithText("作者 GitHub 主页").assertIsDisplayed()
+        rule.onNodeWithText("项目开源仓库").assertIsDisplayed()
     }
 }

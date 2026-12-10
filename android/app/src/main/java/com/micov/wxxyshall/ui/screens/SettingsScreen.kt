@@ -22,12 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -59,7 +60,7 @@ import com.micov.wxxyshall.ui.components.SectionHeading
 import com.micov.wxxyshall.ui.components.StatusPill
 
 @Composable
-fun SettingsScreen(viewModel: AppViewModel) {
+fun SettingsScreen(viewModel: AppViewModel, onAbout: () -> Unit = {}) {
     val session by viewModel.session.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricPaymentsEnabled.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -79,6 +80,11 @@ fun SettingsScreen(viewModel: AppViewModel) {
             PageTopBar(
                 title = "应用设置",
                 subtitle = "账号会话、通知、外观与本地数据",
+                actions = {
+                    IconButton(onClick = onAbout) {
+                        Icon(Icons.Outlined.Info, contentDescription = "关于与项目信息")
+                    }
+                },
             )
         }
     ) { padding ->
@@ -280,6 +286,22 @@ fun SettingsScreen(viewModel: AppViewModel) {
                     item(key = "diagnostics", span = { GridItemSpan(maxLineSpan) }) {
                         DiagnosticsCard()
                     }
+                }
+            }
+            item(key = "about-entry", span = { GridItemSpan(maxLineSpan) }) {
+                Panel {
+                    SettingActionRow(
+                        icon = {
+                            Icon(
+                                Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        title = "关于与项目信息",
+                        supportingText = "查看版本、架构说明，并前往 @mico-v GitHub 与开源仓库",
+                        onClick = onAbout,
+                    )
                 }
             }
             item(key = "privacy-note", span = { GridItemSpan(maxLineSpan) }) {

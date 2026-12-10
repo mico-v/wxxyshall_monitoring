@@ -127,13 +127,14 @@ interface ReadingDao {
 
     @Query(
         """
-        SELECT r.* FROM targets t JOIN readings r ON r.id = (
+        SELECT r.id, r.targetKey, r.epoch, r.surplusCharge, r.totalUsage
+        FROM targets t JOIN readings r ON r.id = (
             SELECT newest.id FROM readings newest WHERE newest.targetKey = t.key
             ORDER BY newest.epoch DESC, newest.id DESC LIMIT 1
         )
         """
     )
-    fun observeLatest(): Flow<List<ReadingEntity>>
+    fun observeLatest(): Flow<List<TargetLatestReadingProjection>>
 }
 
 @Dao

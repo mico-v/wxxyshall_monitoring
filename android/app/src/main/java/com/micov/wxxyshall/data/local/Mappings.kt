@@ -135,3 +135,13 @@ fun ReadingLiteProjection.toDomain(): Reading =
         show = emptyMap(),
         raw = emptyMap(),
     )
+
+fun TargetLatestReadingProjection.toDomain(): Reading =
+    Reading(
+        id = id,
+        epoch = epoch,
+        surplusCharge = surplusCharge,
+        storedTotalUsage = totalUsage,
+        show = emptyMap(),
+        raw = emptyMap(),
+    )

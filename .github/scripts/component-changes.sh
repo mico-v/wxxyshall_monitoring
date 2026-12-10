@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Report components changed since a push's previous commit or the previous
-# reachable version tag. A manual run and an unknown baseline build both.
+# Report whether Go server/frontend or Android client changed since a push's
+# previous commit or the previous reachable v* tag.
+# - Manual workflow_dispatch or an unknown baseline defaults to building both.
+# - Documentation (README.md, docs/*) and workflow YAML edits alone never force
+#   rebuilding untouched components on a v* tag release.
 set -euo pipefail
 
 go=false
@@ -19,8 +22,7 @@ else
   while IFS= read -r -d '' path; do
     case "$path" in
       android/*) android=true ;;
-      .github/workflows/release.yml|.github/scripts/*) go=true; android=true ;;
-      cmd/*|internal/*|frontend/*|go.mod|go.sum|config.example.json|login.py|README.md) go=true ;;
+      cmd/*|internal/*|frontend/*|go.mod|go.sum|config.example.json|login.py) go=true ;;
     esac
   done < <(git diff --name-only --no-renames -z "$base" "$GITHUB_SHA" --)
 fi

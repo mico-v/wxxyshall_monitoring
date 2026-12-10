@@ -1,5 +1,13 @@
 # 构建与发布
 
-推送到 `main` 时，流水线比较推送前后的提交：Go、前端或打包输入改动只构建服务端；`android/` 改动只构建 Android。发布流水线及其检测脚本变更会验证两个组件。纯文档改动不会触发组件构建，Windows 包中的文档在下一次服务端发布时更新。Android PR 检查仍由独立的 Android quality 工作流负责。
+GitHub Actions 已拆分为两条完全独立的构建与发布流水线，外层 Go 服务端与 Android 客户端互不耦合：
 
-推送 `v*` 标签时，流水线比较当前提交与上一个可达的 `v*` 标签，分别构建和发布有改动的组件；因此一个 Release 可能只包含服务端或 Android 产物。找不到基准时构建两个组件；手动运行也构建两个组件，但只有在版本标签上运行才发布。所有需要构建的组件成功后才发布；版本标签没有组件改动时不创建 Release。发布文件名包含标签版本，`SHA256SUMS` 只列出本次发布的文件。
+- **[`release-go.yml`](../.github/workflows/release-go.yml)**：负责 Go 服务端、嵌入式前端与 Windows/Linux 产物。
+  - 推送到 `main` 时仅在 `cmd/`、`internal/`、`frontend/`、`go.mod`、`go.sum`、`config.example.json`、`login.py` 或自身配置变化时运行。
+  - 推送 `v*` 标签时通过 `.github/scripts/component-changes.sh` 比较上一个可达 `v*` 标签：仅当 Go/前端业务代码有改动时编译并上传 Linux/Windows 压缩包及 `SHA256SUMS-server-<tag>.txt`。纯 Android 或文档改动会直接跳过。
+- **[`release-android.yml`](../.github/workflows/release-android.yml)**：负责 Android 客户端测试、Lint、R8 Release 签名打包与发布。
+  - 推送到 `main` 时仅在 `android/` 或自身配置变化时运行。
+  - 推送 `v*` 标签时仅当 `android/` 相对上一个可达 `v*` 标签有改动时构建签名 APK（`elec-android-<tag>.apk`）、保留 R8 `mapping.txt` 并将 APK 与 `SHA256SUMS-android-<tag>.txt` 发布至 GitHub Release。
+- **[`android-quality.yml`](../.github/workflows/android-quality.yml)**：负责 Android PR 的单元测试、Lint、SQL 回归与模拟器设备测试。
+
+两条发布流水线均支持 `workflow_dispatch` 手动单独触发；如果同一 `v*` 标签同时改动了 Go 与 Android，两条流水线会并行发布各自产物并使用独立校验文件名，互不覆盖。

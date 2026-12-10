@@ -1,7 +1,6 @@
 package com.micov.wxxyshall.ui.screens
 
 import android.content.Intent
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -438,14 +437,18 @@ private fun TableReadingRow(
         } else {
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
         }
-    val rowDescription = buildString {
-        append("时间 ${formatFullDateTime(reading.epoch)}，")
-        append("余额 ${formatBalance(reading.surplusCharge)} 千瓦时，")
-        append("总用电 ${formatBalance(reading.totalUsage)} 千瓦时，")
-        append("较上次变化 $deltaText")
-    }
+    val rowDescription =
+        remember(reading.id, reading.epoch, reading.surplusCharge, reading.totalUsage, deltaText) {
+            buildString {
+                append("时间 ${formatFullDateTime(reading.epoch)}，")
+                append("余额 ${formatBalance(reading.surplusCharge)} 千瓦时，")
+                append("总用电 ${formatBalance(reading.totalUsage)} 千瓦时，")
+                append("较上次变化 $deltaText")
+            }
+        }
+    val timeLabel = remember(reading.epoch) { shortTime(reading.epoch) }
 
-    Column(modifier = Modifier.fillMaxWidth().background(background).animateContentSize()) {
+    Column(modifier = Modifier.fillMaxWidth().background(background)) {
         Row(
             modifier =
                 Modifier.fillMaxWidth()
@@ -457,7 +460,7 @@ private fun TableReadingRow(
                     .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BodyCell(shortTime(reading.epoch), 1.45f)
+            BodyCell(timeLabel, 1.45f)
             BodyCell(formatBalance(reading.surplusCharge), 0.85f, TextAlign.End)
             BodyCell(formatBalance(reading.totalUsage), 0.85f, TextAlign.End)
             BodyCell(deltaText, 0.85f, TextAlign.End, deltaColor)
@@ -479,7 +482,7 @@ private fun RowScope.BodyCell(
     Text(
         text = text,
         modifier = Modifier.weight(weight),
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
         color = color,
         textAlign = textAlign,
         maxLines = 1,

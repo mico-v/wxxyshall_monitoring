@@ -244,4 +244,42 @@ class SchoolChargeClientTest {
             assertEquals("bearer synthetic-token", server.takeRequest().getHeader("synjones-auth"))
         }
     }
+
+    @Test
+    fun establishFailureTriggersShortCooldownThenRecovers() = runTest {
+        server.enqueue(MockResponse().setResponseCode(504).addHeader("Retry-After", "0"))
+        server.enqueue(MockResponse().setResponseCode(504).addHeader("Retry-After", "0"))
+        establish()
+        server.enqueue(MockResponse().setBody("""{"code":200,"orderList":[]}"""))
+        var nowNanos = 1_000_000_000L
+        val client =
+            SchoolChargeClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                token = "synthetic-token",
+                pacer = RequestPacer(perMinute = 600, clock = { 1L }, sleep = {}),
+                clockNanos = { nowNanos },
+                establishCooldownNanos = 15_000_000_000L,
+            )
+
+        val firstError = runCatching { client.listOrders(0) }.exceptionOrNull()
+        assertEquals(
+            com.micov.wxxyshall.domain.SchoolErrorKind.UNAVAILABLE,
+            (firstError as com.micov.wxxyshall.domain.SchoolException).kind,
+        )
+        assertEquals(2, server.requestCount)
+
+        // Within cooldown window: fails fast without hitting upstream again.
+        nowNanos += 5_000_000_000L
+        val secondError = runCatching { client.listOrders(0) }.exceptionOrNull()
+        assertEquals(
+            com.micov.wxxyshall.domain.SchoolErrorKind.UNAVAILABLE,
+            (secondError as com.micov.wxxyshall.domain.SchoolException).kind,
+        )
+        assertEquals(2, server.requestCount)
+
+        // After cooldown expires: establishes session and succeeds.
+        nowNanos += 15_000_000_000L
+        assertEquals(emptyList<com.micov.wxxyshall.domain.RechargeOrder>(), client.listOrders(0))
+        assertEquals(5, server.requestCount)
+    }
 }

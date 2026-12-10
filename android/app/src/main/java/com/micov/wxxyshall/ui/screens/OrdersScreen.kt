@@ -1,5 +1,6 @@
 package com.micov.wxxyshall.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -95,9 +96,12 @@ fun OrdersScreen(
     }
     val filteredOrders =
         remember(state.orders, roomKey, days) { filterOrders(state.orders, roomKey, days) }
+    val filteredTotal =
+        remember(filteredOrders) { filteredOrders.sumOf { it.actualAmount ?: it.tranAmount } }
     val doneOrders = remember(cachedOrders) { cachedOrders.values.filter { it.status == 1 } }
     val pendingOrders = remember(cachedOrders) { cachedOrders.values.filter { it.status == 0 } }
-    val doneTotal = doneOrders.sumOf { it.actualAmount ?: it.tranAmount }
+    val doneTotal =
+        remember(doneOrders) { doneOrders.sumOf { it.actualAmount ?: it.tranAmount } }
 
     Scaffold(
         topBar = {
@@ -191,8 +195,8 @@ fun OrdersScreen(
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        text = "共 ${filteredOrders.size} 笔",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "共 ${filteredOrders.size} 笔 · ¥${formatAmount(filteredTotal)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.End,
                     )
@@ -271,19 +275,26 @@ fun OrdersScreen(
                 }
                 state.error != null && state.orders.isEmpty() -> Unit
                 else -> {
-                    item(key = "orders-panel", contentType = "orders") {
-                        Panel {
-                            filteredOrders.forEachIndexed { index, order ->
-                                if (index > 0) {
-                                    HorizontalDivider(
-                                        color =
-                                            MaterialTheme.colorScheme.outlineVariant.copy(
-                                                alpha = 0.55f
-                                            )
-                                    )
-                                }
-                                OrderRow(order = order, onClick = { onOrder(order) })
-                            }
+                    itemsIndexed(
+                        items = filteredOrders,
+                        key = { _, order -> order.orderId },
+                        contentType = { _, _ -> "order-row" },
+                    ) { index, order ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surface,
+                            border =
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                ),
+                        ) {
+                            OrderRow(
+                                order = order,
+                                onClick = { onOrder(order) },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
                     }
                 }
@@ -340,10 +351,11 @@ private fun RoomFilter(
 }
 
 @Composable
-private fun OrderRow(order: RechargeOrder, onClick: () -> Unit) {
+private fun OrderRow(order: RechargeOrder, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier =
-            Modifier.fillMaxWidth()
+            modifier
+                .fillMaxWidth()
                 .clickable(onClickLabel = "查看订单详情", onClick = onClick)
                 .semantics(mergeDescendants = true) {}
                 .padding(vertical = 12.dp),

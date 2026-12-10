@@ -53,12 +53,16 @@ class SchoolChargeClient(
     private val pacer: RequestPacer,
     private val client: OkHttpClient = defaultClient(),
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val clockNanos: () -> Long = { System.nanoTime() },
+    private val establishCooldownNanos: Long = DEFAULT_ESTABLISH_COOLDOWN_NANOS,
 ) : ChargeApi {
     private val baseUrl = baseUrl.trimEnd('/')
     private val establishMutex = Mutex()
     private val optionMutex = Mutex()
     private val optionCache = mutableMapOf<String, Pair<Long, List<Option>>>()
     @Volatile private var established = false
+    @Volatile private var establishBlockedUntilNanos = 0L
+    @Volatile private var lastEstablishFailureMessage: String? = null
 
     suspend fun clearOptionCache() = optionMutex.withLock { optionCache.clear() }
 
@@ -328,14 +332,32 @@ class SchoolChargeClient(
         if (established) return
         establishMutex.withLock {
             if (established) return
-            execute(
-                path =
-                    "/charge/feeitem/toAppitem?feeitemid=$feeItemId&appId=$appId" +
-                        "&loginFrom=h5&synjones-auth=${encodeQuery(token)}",
-                retryable = true,
-            )
-            execute(path = "/charge/user/caslogin_userxx", retryable = true)
-            established = true
+            val now = clockNanos()
+            if (establishCooldownNanos > 0L && now < establishBlockedUntilNanos) {
+                throw SchoolException(
+                    SchoolErrorKind.UNAVAILABLE,
+                    lastEstablishFailureMessage ?: "学校缴费网关暂时无响应，请稍后重试",
+                )
+            }
+            try {
+                execute(
+                    path =
+                        "/charge/feeitem/toAppitem?feeitemid=$feeItemId&appId=$appId" +
+                            "&loginFrom=h5&synjones-auth=${encodeQuery(token)}",
+                    retryable = true,
+                    maxAttempts = 2,
+                )
+                execute(path = "/charge/user/caslogin_userxx", retryable = true, maxAttempts = 2)
+                establishBlockedUntilNanos = 0L
+                lastEstablishFailureMessage = null
+                established = true
+            } catch (error: SchoolException) {
+                if (error.kind == SchoolErrorKind.UNAVAILABLE && establishCooldownNanos > 0L) {
+                    establishBlockedUntilNanos = clockNanos() + establishCooldownNanos
+                    lastEstablishFailureMessage = error.message
+                }
+                throw error
+            }
         }
     }
 
@@ -344,11 +366,12 @@ class SchoolChargeClient(
         retryable: Boolean,
         paymentUnknownOnFailure: Boolean = false,
         form: RequestBody? = null,
+        maxAttempts: Int = 3,
     ): String =
         withContext(Dispatchers.IO) {
             withNetworkDeadline(paymentUnknownOnFailure) {
                 var lastError: SchoolException? = null
-                val attempts = if (retryable) 3 else 1
+                val attempts = if (retryable) maxAttempts.coerceAtLeast(1) else 1
                 repeat(attempts) { attempt ->
                     var retryAfterMillis: Long? = null
                     coroutineContext.ensureActive()
@@ -432,8 +455,9 @@ class SchoolChargeClient(
                         lastError = mapped
                     }
                     if (attempt < attempts - 1) {
+                        val baseDelay = if (attempts <= 2) 1_000L else 1_500L
                         kotlinx.coroutines.delay(
-                            retryAfterMillis ?: (1_500L * (1L shl attempt) + Random.nextLong(250))
+                            retryAfterMillis ?: (baseDelay * (1L shl attempt) + Random.nextLong(250))
                         )
                     }
                 }
@@ -666,6 +690,7 @@ class SchoolChargeClient(
         }
 
     companion object {
+        private const val DEFAULT_ESTABLISH_COOLDOWN_NANOS = 15_000_000_000L
         private val JSON_CONTENT_TYPE = "application/json; charset=UTF-8".toMediaType()
 
         fun defaultClient(): OkHttpClient =
