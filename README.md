@@ -20,6 +20,9 @@
 
 > **会话提示**：学校对同一账号只保留一个设备会话。在 Android 客户端、Go 服务端或 `/user` 个人入口使用同一账号登录时，新会话会使旧会话失效。
 
+校园卡和移动服务平台的完整接口调研、脱敏 fixture 和 Android 开发交接见
+[`docs/SCHOOL_PORTAL_ANDROID_HANDOFF.md`](docs/SCHOOL_PORTAL_ANDROID_HANDOFF.md)。
+
 ## 目录导航
 
 - [Android 客户端快速开始](#android-客户端)

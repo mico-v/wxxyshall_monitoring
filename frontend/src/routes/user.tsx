@@ -3,6 +3,7 @@ import { createRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
   IconAlertTriangle,
   IconCards,
+  IconChartBar,
   IconClock,
   IconLogin,
   IconReceipt,
@@ -12,6 +13,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { UserOrders } from '@/components/user-orders';
@@ -210,9 +212,15 @@ function UserOverview() {
             {expiresInDays !== null ? `，登录状态约剩 ${expiresInDays} 天` : ''}
           </p>
         </div>
-        <Link to="/" className="text-sm text-muted-foreground hover:text-foreground">
-          返回电费监控
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/user/card" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+            <IconChartBar />
+            校园卡账单
+          </Link>
+          <Link to="/" className="text-sm text-muted-foreground hover:text-foreground">
+            返回电费监控
+          </Link>
+        </div>
       </div>
 
       <Card>

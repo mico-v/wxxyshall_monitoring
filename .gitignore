@@ -9,6 +9,7 @@ __pycache__/
 
 # Docker 数据卷
 /data/
+.local-elec-probe-*/
 
 # 归档/分析缓存
 _archive/

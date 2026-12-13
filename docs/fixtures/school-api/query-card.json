@@ -1,0 +1,26 @@
+{
+  "code": 200,
+  "msg": "操作成功",
+  "data": {
+    "retcode": "0",
+    "card": [
+      {
+        "cardname": "校园卡",
+        "account": "******1234",
+        "sno": "<redacted>",
+        "db_balance": 6916,
+        "unsettle_amount": -3970,
+        "debitamt": -5,
+        "lostflag": 0,
+        "freezeflag": 0,
+        "accinfo": [
+          {
+            "name": "电子账户",
+            "type": "9",
+            "balance": 500
+          }
+        ]
+      }
+    ]
+  }
+}

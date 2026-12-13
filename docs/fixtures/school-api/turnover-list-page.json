@@ -1,0 +1,55 @@
+{
+  "code": 200,
+  "success": true,
+  "data": {
+    "current": 1,
+    "size": 20,
+    "pages": 3,
+    "total": 49,
+    "records": [
+      {
+        "orderId": "<redacted>",
+        "jndatetimeStr": "2026-12-13 18:12:03",
+        "effectdateStr": "2026-12-13 18:12:05",
+        "tranamt": 1200,
+        "feeAmt": 0,
+        "typeId": "4",
+        "typeFrom": "2",
+        "resume": "示例食堂-支付宝缴费",
+        "remark": "<must-not-expose>",
+        "consumeTypeName": null,
+        "labelName": "",
+        "msCard": ""
+      },
+      {
+        "orderId": "<redacted>",
+        "jndatetimeStr": "2026-12-12 22:26:34",
+        "effectdateStr": "2026-12-12 22:26:34",
+        "tranamt": 18,
+        "feeAmt": 0,
+        "typeId": "1",
+        "typeFrom": "2",
+        "resume": "示例开水房-代扣代缴",
+        "remark": "<must-not-expose>",
+        "consumeTypeName": null,
+        "labelName": "",
+        "msCard": ""
+      },
+      {
+        "orderId": "<redacted>",
+        "jndatetimeStr": "2026-12-01 08:00:00",
+        "effectdateStr": "2026-12-01 08:00:01",
+        "tranamt": 100,
+        "feeAmt": 0,
+        "typeId": "2",
+        "typeFrom": "1",
+        "resume": "示例充值",
+        "remark": "<must-not-expose>",
+        "consumeTypeName": null,
+        "labelName": "",
+        "msCard": ""
+      }
+    ]
+  },
+  "msg": "操作成功"
+}

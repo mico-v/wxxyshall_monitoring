@@ -1,0 +1,147 @@
+[
+  {
+    "name": "挂失·解挂",
+    "appCode": "card-lost",
+    "website": "/campus-card/?name=cardOperation",
+    "category": "卡片管理"
+  },
+  {
+    "name": "银行卡绑定",
+    "appCode": "bind-bank-card",
+    "website": "/campus-card/?name=addBankCard",
+    "category": "卡片管理"
+  },
+  {
+    "name": "修改密码",
+    "appCode": "change-password",
+    "website": "/campus-card/?name=cardSetPwd",
+    "category": "卡片管理"
+  },
+  {
+    "name": "天气",
+    "appCode": "tianqi",
+    "website": "/weather/selectCity",
+    "category": "其他服务"
+  },
+  {
+    "name": "搜索",
+    "appCode": "sousuo",
+    "website": "/plat?name=search",
+    "category": "其他服务"
+  },
+  {
+    "name": "日程",
+    "appCode": "richeng",
+    "website": "/schedule/schedule",
+    "category": "其他服务",
+    "webApi": "/berserker-schedule/schedule/info/count?dateCondition=1&overdue=2"
+  },
+  {
+    "name": "扫一扫",
+    "appCode": "scan",
+    "website": null,
+    "category": "其他服务"
+  },
+  {
+    "name": "付款",
+    "appCode": "pay-code",
+    "website": "/plat?name=pay",
+    "category": "资金管理"
+  },
+  {
+    "name": "认证码",
+    "appCode": "auth-code",
+    "website": "/plat?name=cardcode",
+    "category": "卡片管理"
+  },
+  {
+    "name": "卡包",
+    "appCode": "card-bag",
+    "website": "/campus-card/?name=campusCard",
+    "category": "卡片管理"
+  },
+  {
+    "name": "校园卡绑定",
+    "appCode": "bind-campus-card",
+    "website": "/campus-card/?name=bindCampusCard",
+    "category": "卡片管理"
+  },
+  {
+    "name": "账单",
+    "appCode": "bill",
+    "website": "/campus-card/?name=billList",
+    "category": "资金管理"
+  },
+  {
+    "name": "银行卡",
+    "appCode": "yinhangka",
+    "website": "/campus-card/?name=bankCard",
+    "category": "卡片管理"
+  },
+  {
+    "name": "帮助中心",
+    "appCode": "help-center",
+    "website": "/plat?name=help",
+    "category": "其他服务"
+  },
+  {
+    "name": "账户余额",
+    "appCode": "zhanghuyue",
+    "website": null,
+    "category": "资金管理"
+  },
+  {
+    "name": "商户账单",
+    "appCode": "billMercacc",
+    "website": "/merchant/?name=billList1",
+    "category": "商户中心"
+  },
+  {
+    "name": "统计查询",
+    "appCode": "statistics",
+    "website": "/merchant/merchantM?name=statistics",
+    "category": "商户中心"
+  },
+  {
+    "name": "充值校园卡",
+    "appCode": "card-recharge",
+    "website": "/campus-card/?name=cardRecharge",
+    "category": "资金管理"
+  },
+  {
+    "name": "总资产",
+    "appCode": "totalAssets",
+    "website": null,
+    "category": "资金管理"
+  },
+  {
+    "name": "人脸采集",
+    "appCode": "<dynamic>",
+    "website": "https://face.usts.edu.cn/h5/#/login",
+    "category": "其他服务"
+  },
+  {
+    "name": "缴网费",
+    "appCode": "internet",
+    "website": "/charge/feeitem/toAppitem?feeitemid=408",
+    "category": "其他服务"
+  },
+  {
+    "name": "宿舍购电",
+    "appCode": "electricity",
+    "website": "/charge/feeitem/toAppitem?feeitemid=409",
+    "category": "其他服务"
+  },
+  {
+    "name": "合作酒店",
+    "appCode": "<dynamic>",
+    "website": "https://wxxyshall.usts.edu.cn/hotel",
+    "category": "其他服务"
+  },
+  {
+    "name": "AI助手",
+    "appCode": "campusAssistant",
+    "website": "/ai-chat/chat",
+    "category": "其他服务"
+  }
+]

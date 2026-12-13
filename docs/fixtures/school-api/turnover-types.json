@@ -1,0 +1,52 @@
+{
+  "code": 200,
+  "success": true,
+  "data": [
+    {
+      "id": 1,
+      "name": "消费",
+      "icon": "consume",
+      "status": 1,
+      "nameEn": "consume",
+      "showorder": 1,
+      "flag": "1"
+    },
+    {
+      "id": 2,
+      "name": "充值",
+      "icon": "recharge",
+      "status": 1,
+      "nameEn": "recharge",
+      "showorder": 2,
+      "flag": "1"
+    },
+    {
+      "id": 3,
+      "name": "退款",
+      "icon": "refund",
+      "status": 1,
+      "nameEn": "refund",
+      "showorder": 3,
+      "flag": "1"
+    },
+    {
+      "id": 4,
+      "name": "二维码支付",
+      "icon": "qrCode-payment",
+      "status": 1,
+      "nameEn": "two-dimensional barcode payment",
+      "showorder": 4,
+      "flag": "1"
+    },
+    {
+      "id": 5,
+      "name": "补助",
+      "icon": "subsidy",
+      "status": 1,
+      "nameEn": "subsidy",
+      "showorder": 5,
+      "flag": "1"
+    }
+  ],
+  "msg": "操作成功"
+}

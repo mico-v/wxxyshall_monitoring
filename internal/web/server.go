@@ -210,6 +210,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/user/rooms", s.limitUserRead(s.handleUserRooms))
 	mux.HandleFunc("GET /api/user/room", s.limitUserRead(s.handleUserRoom))
 	mux.HandleFunc("GET /api/user/orders", s.limitUserRead(s.handleUserOrders))
+	mux.HandleFunc("GET /api/user/card/overview", s.limitUserRead(s.handleUserCampusCardOverview))
+	mux.HandleFunc("GET /api/user/card/transactions", s.limitUserRead(s.handleUserCampusCardTransactions))
 	mux.HandleFunc("POST /api/user/recharge/order", s.limitUserPayment(s.handleUserCreateOrder))
 	mux.HandleFunc("POST /api/user/recharge/prepare", s.limitUserPayment(s.handleUserPreparePayment))
 	mux.HandleFunc("POST /api/user/recharge/pay", s.limitUserPayment(s.handleUserPay))

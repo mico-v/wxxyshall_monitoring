@@ -50,6 +50,14 @@ function UserPortalLayout() {
               电费监控
             </Link>
             {session && (
+              <Link
+                to="/user/card"
+                className="text-sm text-muted-foreground hover:text-foreground"
+              >
+                校园卡账单
+              </Link>
+            )}
+            {session && (
               <button
                 type="button"
                 className="rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"

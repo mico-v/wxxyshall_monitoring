@@ -1,0 +1,21 @@
+{
+  "code": 200,
+  "success": true,
+  "data": [
+    {
+      "turnoverType": "二维码支付",
+      "amount": 20200,
+      "typeId": "4",
+      "icon": "qrCode-payment",
+      "nameEn": null
+    },
+    {
+      "turnoverType": "消费",
+      "amount": 2515,
+      "typeId": "1",
+      "icon": "consume",
+      "nameEn": null
+    }
+  ],
+  "msg": "操作成功"
+}

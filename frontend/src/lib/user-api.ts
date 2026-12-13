@@ -93,6 +93,58 @@ export interface PreparePaymentResponse {
   password_map: PasswordMap;
 }
 
+export interface CampusCardAccount {
+  name: string;
+  type?: string;
+  balance: number;
+}
+
+export interface CampusCardBalance {
+  name: string;
+  account: string;
+  balance: number;
+  card_balance: number;
+  pending_amount: number;
+  debt_amount?: number;
+  lost: boolean;
+  frozen: boolean;
+  accounts?: CampusCardAccount[];
+}
+
+export interface CampusCardSummary {
+  month: string;
+  income: number;
+  expenses: number;
+  daily: Array<{ date: string; amount: number }>;
+  categories: Array<{ name: string; amount: number }>;
+}
+
+export interface CampusCardOverview {
+  month: string;
+  card: {
+    cards: CampusCardBalance[];
+    total_balance: number;
+    total_debt?: number;
+  };
+  summary: CampusCardSummary;
+}
+
+export interface CampusCardTransaction {
+  time: string;
+  amount: number;
+  direction: 'expense' | 'income';
+  type: string;
+  merchant: string;
+}
+
+export interface CampusCardTransactionPage {
+  current: number;
+  size: number;
+  pages: number;
+  total: number;
+  records: CampusCardTransaction[];
+}
+
 export async function readUserJSON<T>(response: Response): Promise<T> {
   let parsed: unknown;
   try {

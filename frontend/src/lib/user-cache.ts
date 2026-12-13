@@ -86,3 +86,34 @@ export function useUserOrders(status: 0 | 1) {
     { ttlMs: 30_000 },
   );
 }
+
+export function useUserCampusCardOverview(month: string) {
+  const query = new URLSearchParams({ month });
+  return useUserJSON<import('./user-api').CampusCardOverview>(
+    `campus-card-overview:${month}`,
+    `/api/user/card/overview?${query.toString()}`,
+    { ttlMs: 60_000 },
+  );
+}
+
+export function useUserCampusCardTransactions(
+  month: string,
+  current: number,
+  size: number,
+  enabled: boolean,
+) {
+  const query = new URLSearchParams({
+    month,
+    current: String(current),
+    size: String(size),
+  });
+  return useUserJSON<import('./user-api').CampusCardTransactionPage>(
+    `campus-card-transactions:${query.toString()}`,
+    `/api/user/card/transactions?${query.toString()}`,
+    {
+      enabled,
+      ttlMs: 60_000,
+      queryKey: ['user-data', month, 'campus-card-transactions', current, size],
+    },
+  );
+}
