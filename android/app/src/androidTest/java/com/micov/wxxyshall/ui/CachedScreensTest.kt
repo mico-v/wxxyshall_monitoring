@@ -9,6 +9,7 @@ import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.security.SecureSessionStore
 import com.micov.wxxyshall.ui.screens.AboutScreen
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
+import com.micov.wxxyshall.ui.screens.CampusCardScreen
 import com.micov.wxxyshall.ui.screens.OrdersScreen
 import com.micov.wxxyshall.ui.screens.SettingsScreen
 import com.micov.wxxyshall.ui.theme.WxxyshallTheme
@@ -68,6 +69,19 @@ class CachedScreensTest {
         rule.onNodeWithText("请先登录学校账号后刷新订单").assertIsDisplayed()
         rule.onNodeWithText("已支付").performClick()
         rule.onNodeWithContentDescription("正在刷新学校订单").assertDoesNotExist()
+    }
+
+    @Test
+    fun offlineCampusCardDoesNotLeaveALoadingSpinner() {
+        rule.setContent {
+            val vm: AppViewModel = viewModel()
+            WxxyshallTheme { CampusCardScreen(vm) }
+        }
+        rule.onNodeWithText("校园卡").assertIsDisplayed()
+        rule.onNodeWithContentDescription("正在刷新校园卡").assertDoesNotExist()
+        rule.onNodeWithText("请先登录学校账号后刷新校园卡").assertIsDisplayed()
+        rule.onNodeWithContentDescription("上个月").performClick()
+        rule.onNodeWithContentDescription("正在刷新校园卡").assertDoesNotExist()
     }
 
     @Test

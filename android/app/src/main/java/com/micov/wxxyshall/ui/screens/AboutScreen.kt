@@ -103,11 +103,11 @@ fun AboutScreen(onBack: () -> Unit) {
         remember(context) {
             runCatching {
                     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                    val versionName = info.versionName.orEmpty().ifBlank { "0.4.1" }
+                    val versionName = info.versionName.orEmpty().ifBlank { "0.5.0" }
                     val versionCode = PackageInfoCompat.getLongVersionCode(info)
                     versionName to versionCode
                 }
-                .getOrDefault("0.4.1" to 6L)
+                .getOrDefault("0.5.0" to 7L)
         }
     val versionName = packageMeta.first
     val versionCode = packageMeta.second
@@ -174,7 +174,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "纯本地 Android 宿舍电费监控、用电分析与校园卡充值客户端，直接访问学校接口，不经过任何第三方服务器。",
+                                text = "纯本地 Android 宿舍电费监控、用电分析、一卡通账单查询与校园卡充值客户端，直接访问学校接口，不经过任何第三方服务器。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -74,9 +74,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.micov.wxxyshall.MainActivity
+import com.micov.wxxyshall.ui.components.AppIcons
 import com.micov.wxxyshall.ui.components.MainTabPager
 import com.micov.wxxyshall.ui.screens.AboutScreen
 import com.micov.wxxyshall.ui.screens.AddRoomScreen
+import com.micov.wxxyshall.ui.screens.CampusCardScreen
 import com.micov.wxxyshall.ui.screens.DashboardScreen
 import com.micov.wxxyshall.ui.screens.LoginScreen
 import com.micov.wxxyshall.ui.screens.OrderDetailScreen
@@ -91,6 +93,7 @@ private object Routes {
     const val HOME = "dashboard"
     const val DASHBOARD = "dashboard"
     const val ORDERS = "orders"
+    const val CAMPUS_CARD = "campus-card"
     const val SETTINGS = "settings"
     const val ROOM = "room?campus={campus}&building={building}&room={room}"
     const val EDIT_ROOM = "edit-room?key={key}"
@@ -137,6 +140,12 @@ private val BOTTOM_DESTINATIONS =
             label = "订单",
             icon = Icons.AutoMirrored.Outlined.List,
             selectedIcon = Icons.AutoMirrored.Filled.List,
+        ),
+        BottomDestination(
+            route = Routes.CAMPUS_CARD,
+            label = "校园卡",
+            icon = AppIcons.CreditCardOutlined,
+            selectedIcon = AppIcons.CreditCardFilled,
         ),
         BottomDestination(
             route = Routes.SETTINGS,
@@ -421,6 +430,12 @@ private fun MainNavigation(
                                             },
                                         )
                                     2 ->
+                                        CampusCardScreen(
+                                            viewModel = viewModel,
+                                            active =
+                                                route == Routes.HOME && mainPager.settledPage == 2,
+                                        )
+                                    3 ->
                                         SettingsScreen(
                                             viewModel = viewModel,
                                             onAbout = { navController.navigate(Routes.ABOUT) },
@@ -563,17 +578,22 @@ private fun MainNavigation(
                             )
                         }
                         // Compatibility with tab destinations saved by older app versions.
-                        listOf(Routes.ORDERS to 1, Routes.SETTINGS to 2).forEach { (legacy, page) ->
-                            composable(legacy) {
-                                LaunchedEffect(Unit) {
-                                    mainPager.scrollToPage(page)
-                                    navController.navigate(Routes.HOME) {
-                                        popUpTo(Routes.HOME) { inclusive = true }
-                                        launchSingleTop = true
+                        listOf(
+                                Routes.ORDERS to 1,
+                                Routes.CAMPUS_CARD to 2,
+                                Routes.SETTINGS to 3,
+                            )
+                            .forEach { (legacy, page) ->
+                                composable(legacy) {
+                                    LaunchedEffect(Unit) {
+                                        mainPager.scrollToPage(page)
+                                        navController.navigate(Routes.HOME) {
+                                            popUpTo(Routes.HOME) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
                                     }
                                 }
                             }
-                        }
                         composable(
                             route = Routes.ORDER_DETAIL,
                             arguments =

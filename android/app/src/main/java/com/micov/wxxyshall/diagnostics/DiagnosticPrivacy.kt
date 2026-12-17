@@ -126,6 +126,11 @@ private val diagnosticPaths =
         "/charge/feeitem/getThirdData",
         "/charge/feeitem/toAppitem",
         "/charge/user/caslogin_userxx",
+        "/berserker-app/ykt/tsm/queryCard",
+        "/berserker-search/statistics/turnover/count",
+        "/berserker-search/statistics/turnover/sum/user",
+        "/berserker-search/statistics/turnover",
+        "/berserker-search/search/personal/turnover",
     )
 
 internal fun safeDiagnosticPath(path: String): String =

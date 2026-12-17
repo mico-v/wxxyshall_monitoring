@@ -20,9 +20,9 @@ class MainTabPagerTest {
     @get:Rule val rule = createComposeRule()
 
     @Test
-    fun draggingShowsBothAdjacentPagesAndSettlesOnTheNextPage() {
+    fun draggingShowsBothAdjacentPagesAndSettlesAcrossAllFourTabs() {
         rule.setContent {
-            val pager = rememberPagerState(pageCount = { 3 })
+            val pager = rememberPagerState(pageCount = { 4 })
             MainTabPager(pager, Modifier.fillMaxSize().testTag("pager")) { page ->
                 Box(Modifier.fillMaxSize().testTag("page-$page")) { Text("Page $page") }
             }
@@ -41,5 +41,8 @@ class MainTabPagerTest {
         rule.onNodeWithTag("pager").performTouchInput { swipeLeft() }
         rule.waitForIdle()
         rule.onNodeWithTag("page-2").assertIsDisplayed()
+        rule.onNodeWithTag("pager").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-3").assertIsDisplayed()
     }
 }

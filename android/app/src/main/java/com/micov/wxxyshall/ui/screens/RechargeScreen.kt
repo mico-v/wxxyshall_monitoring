@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,16 +65,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.micov.wxxyshall.domain.CampusCardOverview
 import com.micov.wxxyshall.domain.MAX_RECHARGE_AMOUNT
 import com.micov.wxxyshall.domain.MIN_RECHARGE_AMOUNT
 import com.micov.wxxyshall.domain.PaymentStage
 import com.micov.wxxyshall.domain.PendingPayment
 import com.micov.wxxyshall.domain.Target
+import com.micov.wxxyshall.domain.formatYuanFromCents
 import com.micov.wxxyshall.ui.AppViewModel
 import com.micov.wxxyshall.ui.BiometricAuth
 import com.micov.wxxyshall.ui.components.AppFilterChip
+import com.micov.wxxyshall.ui.components.AppIcons
 import com.micov.wxxyshall.ui.components.BalancePill
 import com.micov.wxxyshall.ui.components.EmptyBlock
+import com.micov.wxxyshall.ui.components.InfoBanner
 import com.micov.wxxyshall.ui.components.PageTopBar
 import com.micov.wxxyshall.ui.components.Panel
 import com.micov.wxxyshall.ui.components.SectionHeading
@@ -81,6 +86,7 @@ import com.micov.wxxyshall.ui.components.StatusPill
 import com.micov.wxxyshall.ui.components.formatBalance
 import com.micov.wxxyshall.ui.components.orderTail
 import java.util.Locale
+import kotlin.math.roundToLong
 import kotlinx.coroutines.launch
 
 private val QUICK_AMOUNTS = listOf(10, 50, 100)
@@ -113,6 +119,7 @@ fun RechargeScreen(
     val pending by viewModel.pendingPayments.collectAsStateWithLifecycle()
     val allPrepared by viewModel.preparedPayment.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val cardState by viewModel.campusCardUiState.collectAsStateWithLifecycle()
     val prepared =
         allPrepared?.takeIf { it.targetKey == target.key && it.ownerAccount == session?.sno }
     val biometricEnabled by viewModel.biometricPaymentsEnabled.collectAsStateWithLifecycle()
@@ -168,6 +175,11 @@ fun RechargeScreen(
             authError = ""
         } else if (!authorized) {
             requestAuth {}
+        }
+    }
+    LaunchedEffect(authorized, session?.accessToken) {
+        if (authorized && session != null) {
+            viewModel.refreshCampusCardBalance(force = false)
         }
     }
     LaunchedEffect(prepared?.orderId, prepared?.expiresAt) {
@@ -267,14 +279,25 @@ fun RechargeScreen(
                         }
                     }
                 }
-            } else if (activePending == null) {
-                item(key = "amount-entry") {
-                    Panel {
-                        SectionHeading(
-                            title = "充值金额",
-                            supportingText = "先创建待支付订单，核对后才会进入安全键盘",
-                        )
-                        Spacer(Modifier.height(12.dp))
+            } else {
+                item(key = "card-balance-hint") {
+                    val referenceAmount =
+                        activePending?.amount ?: amountText.toDoubleOrNull() ?: 0.0
+                    CampusCardBalanceHint(
+                        overview = cardState.overview,
+                        referenceAmountCents =
+                            (referenceAmount * 100.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L,
+                        onRefresh = { viewModel.refreshCampusCardBalance(force = true) },
+                    )
+                }
+                if (activePending == null) {
+                    item(key = "amount-entry") {
+                        Panel {
+                            SectionHeading(
+                                title = "充值金额",
+                                supportingText = "先创建待支付订单，核对后才会进入安全键盘",
+                            )
+                            Spacer(Modifier.height(12.dp))
                         AmountEntry(
                             amountText = amountText,
                             onAmountChange = { amountText = it },
@@ -299,6 +322,7 @@ fun RechargeScreen(
                                 }
                             },
                         )
+                        }
                     }
                 }
             }
@@ -696,3 +720,103 @@ private fun StatusCard(title: String, detail: String, error: Boolean = false) {
         }
     }
 }
+
+@Composable
+private fun CampusCardBalanceHint(
+    overview: CampusCardOverview?,
+    referenceAmountCents: Long,
+    onRefresh: () -> Unit,
+) {
+    val primary = overview?.primary
+    val insufficient =
+        overview != null &&
+            overview.cards.isNotEmpty() &&
+            referenceAmountCents > 0L &&
+            referenceAmountCents > overview.totalBalanceCents
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border =
+                BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                ),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.CreditCardOutlined,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text =
+                                buildString {
+                                    append("校园卡可用余额")
+                                    if (!primary?.maskedAccount.isNullOrBlank()) {
+                                        append("（")
+                                        append(primary!!.maskedAccount)
+                                        append("）")
+                                    }
+                                },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text =
+                                when {
+                                    overview == null -> "未加载 · 点击右侧刷新参考余额"
+                                    overview.cards.isEmpty() -> "学校未返回校园卡信息"
+                                    else -> formatYuanFromCents(overview.totalBalanceCents)
+                                },
+                            style =
+                                if (overview != null && overview.cards.isNotEmpty()) {
+                                    MaterialTheme.typography.titleMedium.copy(
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                } else {
+                                    MaterialTheme.typography.bodySmall
+                                },
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "刷新校园卡余额",
+                    )
+                }
+            }
+        }
+
+        if (overview?.abnormal == true) {
+            InfoBanner(
+                text = "提示：校园卡当前处于挂失或冻结状态，支付可能无法完成（仅作提示，不阻止尝试）。",
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        } else if (insufficient && overview != null) {
+            InfoBanner(
+                text =
+                    "提示：当前金额高于校园卡可用余额（${formatYuanFromCents(overview.totalBalanceCents)}），如使用一卡通扣款请先确认余额充足。",
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
+}
+

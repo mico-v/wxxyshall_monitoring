@@ -6,10 +6,15 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.micov.wxxyshall.WxxyshallApp
+import com.micov.wxxyshall.data.cache.CachedCampusCardMonth
 import com.micov.wxxyshall.data.cache.CachedOptions
+import com.micov.wxxyshall.data.cache.CampusCardSnapshot
 import com.micov.wxxyshall.data.cache.SchoolDisplaySnapshot
 import com.micov.wxxyshall.data.cache.SchoolOptionKeys
 import com.micov.wxxyshall.data.cache.mergeSchoolOrders
+import com.micov.wxxyshall.domain.CampusCardMonthlySummary
+import com.micov.wxxyshall.domain.CampusCardOverview
+import com.micov.wxxyshall.domain.CampusCardTransactionPage
 import com.micov.wxxyshall.domain.Option
 import com.micov.wxxyshall.domain.PendingPayment
 import com.micov.wxxyshall.domain.Reading
@@ -21,8 +26,12 @@ import com.micov.wxxyshall.domain.SchoolSession
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.domain.TargetDraft
 import com.micov.wxxyshall.domain.ThemeMode
+import com.micov.wxxyshall.domain.TransactionQueryFilter
 import com.micov.wxxyshall.domain.UsageAnalytics
 import com.micov.wxxyshall.domain.UsageSummary
+import com.micov.wxxyshall.domain.monthKey
+import com.micov.wxxyshall.domain.parseMonthKey
+import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +58,22 @@ data class OrdersUiState(
     val error: String? = null,
     val loadedAt: Long? = null,
 )
+
+data class CampusCardUiState(
+    val month: String = YearMonth.now().monthKey(),
+    val overview: CampusCardOverview? = null,
+    val summary: CampusCardMonthlySummary? = null,
+    val transactions: CampusCardTransactionPage? = null,
+    val filter: TransactionQueryFilter = TransactionQueryFilter(),
+    val page: Int = 1,
+    val loadingOverview: Boolean = false,
+    val loadingTransactions: Boolean = false,
+    val error: String? = null,
+    val loadedAt: Long? = null,
+) {
+    val loading: Boolean
+        get() = loadingOverview || loadingTransactions
+}
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -89,6 +114,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val orderLoadedAt = mutableMapOf<Int, Long>()
     private var ordersJob: Job? = null
     private val validatedOrderStatuses = mutableSetOf<Int>()
+    private val _campusCardUiState = MutableStateFlow(CampusCardUiState())
+    val campusCardUiState: StateFlow<CampusCardUiState> = _campusCardUiState.asStateFlow()
+    private var campusCardOwnerSno: String? = null
+    private var cardOverviewCache: CampusCardOverview? = null
+    private var cardOverviewLoadedAt: Long? = null
+    private var cardOverviewValidated = false
+    private val cardMonthCache = mutableMapOf<String, CachedCampusCardMonth>()
+    private val validatedCardMonths = mutableSetOf<String>()
+    private var cardJob: Job? = null
+    private var cardBalanceJob: Job? = null
+    private val cardSerialMutex = Mutex()
     private val _optionSnapshots = MutableStateFlow<Map<String, CachedOptions>>(emptyMap())
     val optionSnapshots = _optionSnapshots.asStateFlow()
     private val optionLocks = mutableMapOf<String, Mutex>()
@@ -124,11 +160,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     clearOrdersCache()
                     _optionSnapshots.value = emptyMap()
                     if (next != null && next.sno.isNotBlank()) {
-                        val saved =
+                        if (campusCardOwnerSno != next.sno) {
+                            clearCampusCardCache()
+                        }
+                        campusCardOwnerSno = next.sno
+                        invalidateCampusCardFreshness()
+                        val (savedDisplay, savedCard) =
                             withContext(Dispatchers.IO) {
-                                container.schoolDisplayCache.read(next.sno)
+                                container.schoolDisplayCache.read(next.sno) to
+                                    container.campusCardCache.read(next.sno)
                             }
-                        restoreDisplayCache(saved)
+                        restoreDisplayCache(savedDisplay)
+                        restoreCampusCardCache(savedCard)
+                    } else {
+                        cardJob?.cancel()
+                        cardBalanceJob?.cancel()
+                        invalidateCampusCardFreshness()
+                        if (explicitLogout) {
+                            clearCampusCardCache()
+                        } else {
+                            _campusCardUiState.update {
+                                it.copy(loadingOverview = false, loadingTransactions = false)
+                            }
+                        }
                     }
                     if (previous != null && next == null && !explicitLogout) {
                         _loginRequired.value = false
@@ -203,6 +257,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             explicitLogout = true
             val account = _session.value?.sno
             clearOrdersCache()
+            clearCampusCardCache()
             _optionSnapshots.value = emptyMap()
             _session.value = null
             container.scheduler.cancelAll()
@@ -214,12 +269,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (_: java.io.IOException) {
                     cacheClearFailed = true
                 }
+                try {
+                    container.campusCardCache.clear(account)
+                } catch (_: java.io.IOException) {
+                    cacheClearFailed = true
+                }
             }
             _loginRequired.value = true
             _preparedPayment.value = null
             _session.value = null
             _message.value = if (cacheClearFailed) "登录已退出，订单缓存清理失败，可清除应用数据移除" else null
             clearOrdersCache()
+            clearCampusCardCache()
         }
     }
 
@@ -478,8 +539,422 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun invalidateOrders() {
         validatedOrderStatuses.clear()
+        cardOverviewValidated = false
         // Financial mutations invalidate freshness, not the visible read cache.
         // Financial validation still always uses fresh server data in RechargeRepository.
+    }
+
+    private fun restoreCampusCardCache(snapshot: CampusCardSnapshot) {
+        cardOverviewCache = snapshot.overview
+        cardOverviewLoadedAt = snapshot.overviewUpdatedAt
+        cardMonthCache.clear()
+        cardMonthCache.putAll(snapshot.months)
+        val month = _campusCardUiState.value.month
+        val monthEntry = cardMonthCache[month]
+        _campusCardUiState.value =
+            CampusCardUiState(
+                month = month,
+                overview = cardOverviewCache,
+                summary = monthEntry?.summary,
+                transactions = monthEntry?.firstPage,
+                loadedAt = monthEntry?.updatedAt ?: cardOverviewLoadedAt,
+            )
+    }
+
+    private fun cardOverviewFresh(): Boolean =
+        cardOverviewValidated &&
+            cardOverviewCache != null &&
+            System.currentTimeMillis() - (cardOverviewLoadedAt ?: 0) in 0..60_000L
+
+    private fun cardMonthFresh(month: String): Boolean {
+        val entry = cardMonthCache[month] ?: return false
+        return month in validatedCardMonths &&
+            entry.summary != null &&
+            System.currentTimeMillis() - entry.updatedAt in 0..60_000L
+    }
+
+    fun ensureCampusCardLoaded() {
+        if (_session.value == null) {
+            _campusCardUiState.update {
+                it.copy(
+                    loadingOverview = false,
+                    loadingTransactions = false,
+                    error = it.error ?: "请先登录学校账号后刷新校园卡",
+                )
+            }
+            return
+        }
+        if (cardJob?.isActive == true) return
+        val current = _campusCardUiState.value
+        if (cardOverviewFresh() && cardMonthFresh(current.month) && current.transactions != null) {
+            return
+        }
+        loadCampusCardMonth(
+            month = current.month,
+            forceOverview = false,
+            forceMonth = false,
+            keepFilterAndPage = true,
+        )
+    }
+
+    fun refreshCampusCard() {
+        loadCampusCardMonth(
+            month = _campusCardUiState.value.month,
+            forceOverview = true,
+            forceMonth = true,
+            keepFilterAndPage = true,
+        )
+    }
+
+    fun selectCampusCardMonth(month: String) {
+        val yearMonth = parseMonthKey(month) ?: return
+        if (yearMonth.isAfter(YearMonth.now())) return
+        cardJob?.cancel()
+        val cachedMonth = cardMonthCache[month]
+        _campusCardUiState.value =
+            CampusCardUiState(
+                month = month,
+                overview = cardOverviewCache,
+                summary = cachedMonth?.summary,
+                transactions = cachedMonth?.firstPage,
+                filter = TransactionQueryFilter(),
+                page = 1,
+                loadedAt = cachedMonth?.updatedAt ?: cardOverviewLoadedAt,
+            )
+        if (_session.value == null) {
+            _campusCardUiState.update { it.copy(error = "请先登录学校账号后刷新校园卡") }
+            return
+        }
+        if (!cardOverviewFresh() || !cardMonthFresh(month) || cachedMonth?.firstPage == null) {
+            loadCampusCardMonth(
+                month = month,
+                forceOverview = false,
+                forceMonth = false,
+                keepFilterAndPage = false,
+            )
+        }
+    }
+
+    fun setCampusCardFilter(filter: TransactionQueryFilter) {
+        val current = _campusCardUiState.value
+        if (current.filter == filter) return
+        cardJob?.cancel()
+        if (filter.isDefault) {
+            val cachedFirst = cardMonthCache[current.month]?.firstPage
+            _campusCardUiState.update {
+                it.copy(
+                    filter = filter,
+                    page = 1,
+                    transactions = cachedFirst ?: it.transactions,
+                    loadingOverview = false,
+                    loadingTransactions = false,
+                    error = null,
+                )
+            }
+            if (_session.value == null) {
+                _campusCardUiState.update { it.copy(error = "请先登录学校账号后刷新校园卡") }
+                return
+            }
+            if (cachedFirst == null || !cardMonthFresh(current.month)) {
+                loadCampusCardTransactionsOnly(current.month, page = 1, filter = filter)
+            }
+        } else {
+            _campusCardUiState.update {
+                it.copy(
+                    filter = filter,
+                    page = 1,
+                    loadingOverview = false,
+                    loadingTransactions = false,
+                    error = null,
+                )
+            }
+            loadCampusCardTransactionsOnly(current.month, page = 1, filter = filter)
+        }
+    }
+
+    fun loadCampusCardPage(page: Int) {
+        val safePage = page.coerceAtLeast(1)
+        val current = _campusCardUiState.value
+        if (
+            safePage == current.page &&
+                current.transactions?.current == safePage &&
+                !current.loadingTransactions
+        ) {
+            return
+        }
+        loadCampusCardTransactionsOnly(current.month, page = safePage, filter = current.filter)
+    }
+
+    /** Non-blocking balance refresh for RechargeScreen; never overwrites unrelated UI errors. */
+    fun refreshCampusCardBalance(force: Boolean = false) {
+        val session = _session.value ?: return
+        if (!force && cardOverviewFresh()) return
+        if (cardJob?.isActive == true || (!force && cardBalanceJob?.isActive == true)) return
+        cardBalanceJob?.cancel()
+        cardBalanceJob =
+            viewModelScope.launch {
+                cardSerialMutex.withLock {
+                    if (!force && cardOverviewFresh()) return@withLock
+                    schoolCall("card.balance") { container.cardClient(session).queryCard() }
+                        .onSuccess { overview ->
+                            if (_session.value?.accessToken != session.accessToken) return@onSuccess
+                            val loadedAt = System.currentTimeMillis()
+                            cardOverviewCache = overview
+                            cardOverviewLoadedAt = loadedAt
+                            cardOverviewValidated = true
+                            _campusCardUiState.update {
+                                it.copy(overview = overview, loadedAt = it.loadedAt ?: loadedAt)
+                            }
+                            container.campusCardCache.saveOverview(session.sno, overview, loadedAt) {
+                                _session.value?.accessToken == session.accessToken
+                            }
+                        }
+                }
+            }
+    }
+
+    private fun loadCampusCardMonth(
+        month: String,
+        forceOverview: Boolean,
+        forceMonth: Boolean,
+        keepFilterAndPage: Boolean,
+    ) {
+        val yearMonth = parseMonthKey(month) ?: return
+        val session = _session.value
+        if (session == null) {
+            _campusCardUiState.update {
+                it.copy(
+                    loadingOverview = false,
+                    loadingTransactions = false,
+                    error = "请先登录学校账号后刷新校园卡",
+                )
+            }
+            return
+        }
+        val needOverview = forceOverview || !cardOverviewFresh()
+        val needSummary = forceMonth || !cardMonthFresh(month)
+        val current = _campusCardUiState.value
+        val targetFilter =
+            if (keepFilterAndPage && current.month == month) current.filter
+            else TransactionQueryFilter()
+        val targetPage = if (keepFilterAndPage && current.month == month) current.page else 1
+        cardJob?.cancel()
+        _campusCardUiState.update {
+            val cachedMonth = cardMonthCache[month]
+            it.copy(
+                month = month,
+                overview = cardOverviewCache ?: it.overview,
+                summary = if (it.month == month) it.summary ?: cachedMonth?.summary else cachedMonth?.summary,
+                transactions =
+                    if (it.month == month) it.transactions ?: cachedMonth?.firstPage
+                    else cachedMonth?.firstPage,
+                filter = targetFilter,
+                page = targetPage,
+                loadingOverview = needOverview || needSummary,
+                loadingTransactions = true,
+                error = null,
+            )
+        }
+        cardJob =
+            viewModelScope.launch {
+                cardSerialMutex.withLock {
+                    if (needOverview) {
+                        val overviewResult =
+                            schoolCall("card.query") { container.cardClient(session).queryCard() }
+                        val overview =
+                            overviewResult.getOrElse { error ->
+                                if (_session.value?.accessToken == session.accessToken || _session.value == null) {
+                                    _campusCardUiState.update {
+                                        if (it.month != month) it
+                                        else
+                                            it.copy(
+                                                loadingOverview = false,
+                                                loadingTransactions = false,
+                                                error = error.message ?: "校园卡余额查询失败",
+                                            )
+                                    }
+                                }
+                                return@withLock
+                            }
+                        if (_session.value?.accessToken != session.accessToken) return@withLock
+                        val now = System.currentTimeMillis()
+                        cardOverviewCache = overview
+                        cardOverviewLoadedAt = now
+                        cardOverviewValidated = true
+                        _campusCardUiState.update { it.copy(overview = overview, loadedAt = now) }
+                        container.campusCardCache.saveOverview(session.sno, overview, now) {
+                            _session.value?.accessToken == session.accessToken
+                        }
+                    }
+
+                    if (needSummary) {
+                        val summaryResult =
+                            schoolCall("card.summary") {
+                                container.cardClient(session).querySummary(yearMonth)
+                            }
+                        val summary =
+                            summaryResult.getOrElse { error ->
+                                if (_session.value?.accessToken == session.accessToken || _session.value == null) {
+                                    _campusCardUiState.update {
+                                        if (it.month != month) it
+                                        else
+                                            it.copy(
+                                                loadingOverview = false,
+                                                loadingTransactions = false,
+                                                error = error.message ?: "校园卡账单统计加载失败",
+                                            )
+                                    }
+                                }
+                                return@withLock
+                            }
+                        if (_session.value?.accessToken != session.accessToken) return@withLock
+                        val now = System.currentTimeMillis()
+                        val previousMonth = cardMonthCache[month]
+                        cardMonthCache[month] =
+                            CachedCampusCardMonth(
+                                summary = summary,
+                                firstPage = previousMonth?.firstPage,
+                                updatedAt = now,
+                            )
+                        validatedCardMonths.add(month)
+                        _campusCardUiState.update {
+                            if (it.month != month) it
+                            else it.copy(summary = summary, loadingOverview = false, loadedAt = now)
+                        }
+                        container.campusCardCache.saveSummary(session.sno, summary, now) {
+                            _session.value?.accessToken == session.accessToken
+                        }
+                    } else {
+                        _campusCardUiState.update {
+                            if (it.month != month) it else it.copy(loadingOverview = false)
+                        }
+                    }
+
+                    fetchCampusCardTransactionsLocked(
+                        session = session,
+                        month = month,
+                        yearMonth = yearMonth,
+                        page = targetPage,
+                        filter = targetFilter,
+                    )
+                }
+            }
+    }
+
+    private fun loadCampusCardTransactionsOnly(
+        month: String,
+        page: Int,
+        filter: TransactionQueryFilter,
+    ) {
+        val yearMonth = parseMonthKey(month) ?: return
+        val session = _session.value
+        if (session == null) {
+            _campusCardUiState.update {
+                it.copy(
+                    loadingOverview = false,
+                    loadingTransactions = false,
+                    error = "请先登录学校账号后刷新校园卡",
+                )
+            }
+            return
+        }
+        cardJob?.cancel()
+        _campusCardUiState.update {
+            if (it.month != month) it
+            else
+                it.copy(
+                    page = page,
+                    filter = filter,
+                    loadingTransactions = true,
+                    error = null,
+                )
+        }
+        cardJob =
+            viewModelScope.launch {
+                cardSerialMutex.withLock {
+                    fetchCampusCardTransactionsLocked(
+                        session = session,
+                        month = month,
+                        yearMonth = yearMonth,
+                        page = page,
+                        filter = filter,
+                    )
+                }
+            }
+    }
+
+    private suspend fun fetchCampusCardTransactionsLocked(
+        session: SchoolSession,
+        month: String,
+        yearMonth: YearMonth,
+        page: Int,
+        filter: TransactionQueryFilter,
+    ) {
+        schoolCall("card.transactions") {
+                container.cardClient(session).listTransactions(
+                    month = yearMonth,
+                    page = page,
+                    filter = filter,
+                )
+            }
+            .onSuccess { txPage ->
+                if (_session.value?.accessToken != session.accessToken) return@onSuccess
+                val now = System.currentTimeMillis()
+                if (filter.isDefault && page == 1) {
+                    val existing = cardMonthCache[month]
+                    cardMonthCache[month] =
+                        CachedCampusCardMonth(
+                            summary = existing?.summary,
+                            firstPage = txPage,
+                            updatedAt = now,
+                        )
+                    container.campusCardCache.saveFirstPage(session.sno, month, txPage, now) {
+                        _session.value?.accessToken == session.accessToken
+                    }
+                }
+                _campusCardUiState.update {
+                    if (it.month != month || it.filter != filter) it
+                    else
+                        it.copy(
+                            transactions = txPage,
+                            page = txPage.current,
+                            loadingOverview = false,
+                            loadingTransactions = false,
+                            error = null,
+                            loadedAt = now,
+                        )
+                }
+            }
+            .onFailure { error ->
+                if (_session.value?.accessToken == session.accessToken || _session.value == null) {
+                    _campusCardUiState.update {
+                        if (it.month != month || it.filter != filter) it
+                        else
+                            it.copy(
+                                loadingOverview = false,
+                                loadingTransactions = false,
+                                error = error.message ?: "交易流水加载失败",
+                            )
+                    }
+                }
+            }
+    }
+
+    private fun invalidateCampusCardFreshness() {
+        cardOverviewValidated = false
+        validatedCardMonths.clear()
+    }
+
+    private fun clearCampusCardCache() {
+        cardJob?.cancel()
+        cardBalanceJob?.cancel()
+        campusCardOwnerSno = null
+        cardOverviewCache = null
+        cardOverviewLoadedAt = null
+        cardOverviewValidated = false
+        cardMonthCache.clear()
+        validatedCardMonths.clear()
+        _campusCardUiState.value = CampusCardUiState()
     }
 
     suspend fun getOrder(orderId: String): Result<RechargeOrder> =

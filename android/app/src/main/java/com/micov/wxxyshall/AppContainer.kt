@@ -11,6 +11,7 @@ import com.micov.wxxyshall.data.RechargeRepository
 import com.micov.wxxyshall.data.TargetRepository
 import com.micov.wxxyshall.data.local.AppDatabase
 import com.micov.wxxyshall.data.remote.RequestPacer
+import com.micov.wxxyshall.data.remote.SchoolCardClient
 import com.micov.wxxyshall.data.remote.SchoolChargeClient
 import com.micov.wxxyshall.data.remote.SchoolLoginClient
 import com.micov.wxxyshall.domain.DEFAULT_BASE_URL
@@ -35,6 +36,11 @@ class AppContainer(context: Context) {
             java.io.File(appContext.filesDir, "school-display-cache")
         )
     }
+    val campusCardCache by lazy {
+        com.micov.wxxyshall.data.cache.CampusCardCache(
+            java.io.File(appContext.filesDir, "campus-card-cache")
+        )
+    }
     val targetRepository by lazy { TargetRepository(database.targetDao()) }
     val readingRepository by lazy { ReadingRepository(database.readingDao(), json) }
     val pendingPaymentRepository by lazy { PendingPaymentRepository(database.pendingPaymentDao()) }
@@ -44,6 +50,7 @@ class AppContainer(context: Context) {
     val loginClient by lazy { SchoolLoginClient(DEFAULT_BASE_URL, pacer = pacer) }
     val scheduler by lazy { CollectionScheduler(appContext) }
     private val chargeClients = mutableMapOf<String, SchoolChargeClient>()
+    private val cardClients = mutableMapOf<String, SchoolCardClient>()
     val rechargeRepository by lazy {
         RechargeRepository(
             loadSession = { sessionStore.load() },
@@ -79,12 +86,26 @@ class AppContainer(context: Context) {
             }
         }
 
+    fun cardClient(session: SchoolSession): SchoolCardClient =
+        synchronized(cardClients) {
+            cardClients.getOrPut(session.accessToken) {
+                SchoolCardClient(
+                    baseUrl = DEFAULT_BASE_URL,
+                    token = session.accessToken,
+                    pacer = pacer,
+                    json = json,
+                )
+            }
+        }
+
     fun forgetChargeSession(session: SchoolSession) {
         synchronized(chargeClients) { chargeClients.remove(session.accessToken) }
+        synchronized(cardClients) { cardClients.remove(session.accessToken) }
     }
 
     fun clearChargeSessions() {
         synchronized(chargeClients) { chargeClients.clear() }
+        synchronized(cardClients) { cardClients.clear() }
     }
 
     fun resetAuthAlert() {

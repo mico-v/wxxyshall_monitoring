@@ -29,6 +29,15 @@ class DiagnosticPrivacyTest {
             "/charge/pay/getpayinfo",
             safeDiagnosticPath("/charge/pay/getpayinfo?orderid=secret#token"),
         )
+        assertEquals(
+            "/berserker-app/ykt/tsm/queryCard",
+            safeDiagnosticPath("/berserker-app/ykt/tsm/queryCard?synAccessSource=h5"),
+        )
+        assertEquals(
+            "/berserker-search/search/personal/turnover",
+            safeDiagnosticPath("/berserker-search/search/personal/turnover?info=secret&account=1234"),
+        )
+        assertEquals("other", safeDiagnosticPath("/berserker-app/ykt/tsm/idtypeQueryCard"))
         assertEquals("other", safeDiagnosticPath("/orders/secret-id"))
         assertEquals("other", safeDiagnosticPath("https://school.example/secret"))
         val fields = diagnosticFields(mapOf("screen" to "room/secret-id?token=secret"))
