@@ -2,7 +2,7 @@
 
 纯本地 Android 客户端，直接调用学校接口完成登录、宿舍余额采集、用电分析、历史明细、原生通知、订单查询和校园卡充值，不依赖本项目的 Go 服务或任何中转服务器。
 
-- 当前客户端版本：`0.5.5`（`versionCode 8`）
+- 当前客户端版本：`0.6.0`（`versionCode 8`）
 - 项目仓库：[mico-v/wxxyshall_monitoring](https://github.com/mico-v/wxxyshall_monitoring)
 - 开发进度与验收记录：[`docs/ANDROID_CLIENT_PROGRESS.md`](../docs/ANDROID_CLIENT_PROGRESS.md)
 - 工作区环境安装与诊断优化记录：[`docs/ANDROID_DEV_ENV.md`](../docs/ANDROID_DEV_ENV.md)

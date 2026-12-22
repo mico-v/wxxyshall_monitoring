@@ -121,11 +121,11 @@ fun AboutScreen(onBack: () -> Unit) {
         remember(context) {
             runCatching {
                     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                    val versionName = info.versionName.orEmpty().ifBlank { "0.5.5" }
+                    val versionName = info.versionName.orEmpty().ifBlank { "0.6.0" }
                     val versionCode = PackageInfoCompat.getLongVersionCode(info)
                     versionName to versionCode
                 }
-                .getOrDefault("0.5.5" to 8L)
+                .getOrDefault("0.6.0" to 8L)
         }
     val versionName = packageMeta.first
     val versionCode = packageMeta.second
