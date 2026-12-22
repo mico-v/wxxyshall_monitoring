@@ -93,8 +93,13 @@ class CachedScreensTest {
         val accountTop = rule.onNodeWithText("学校账号").fetchSemanticsNode().boundsInRoot.top
         val categoryTop = rule.onNodeWithText("配置").fetchSemanticsNode().boundsInRoot.top
         assertTrue("Account must be above settings categories", accountTop < categoryTop)
+        rule.onNodeWithText("纯黑深色背景（OLED）").assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).performScrollToKey("palette")
+        rule.onNodeWithText("主题配色").assertIsDisplayed()
         rule.onNodeWithText("配置").performClick()
         rule.onNodeWithText("最近读数").assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).performScrollToKey("home-widgets")
+        rule.onNodeWithText("桌面小组件").assertIsDisplayed()
         rule.onNodeWithText("安全").performClick()
         rule.onNodeWithText("充值身份验证").assertIsDisplayed()
         rule.onNodeWithText("调试").performClick()
@@ -102,9 +107,12 @@ class CachedScreensTest {
     }
 
     @Test
-    fun aboutScreenDisplaysProjectAndGithubLinks() {
+    fun aboutScreenDisplaysUpdatePanelAndGithubLinks() {
         rule.setContent { WxxyshallTheme { AboutScreen(onBack = {}) } }
         rule.onNodeWithText("关于与项目信息").assertIsDisplayed()
+        rule.onNodeWithText("应用更新").assertIsDisplayed()
+        rule.onNodeWithText("检查更新").assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).performScrollToKey("github-links")
         rule.onNodeWithText("作者 GitHub 主页").assertIsDisplayed()
         rule.onNodeWithText("项目开源仓库").assertIsDisplayed()
     }

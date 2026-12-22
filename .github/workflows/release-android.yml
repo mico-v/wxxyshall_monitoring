@@ -137,15 +137,36 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            android/app/build.gradle.kts
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v4
         with:
           name: android-apk
           path: release
 
-      - name: 生成 Android 校验和
+      - name: 生成 Android 校验和与更新元数据
         run: |
           set -euo pipefail
+          VERSION_CODE=$(grep -Eo 'versionCode[[:space:]]*=[[:space:]]*[0-9]+' android/app/build.gradle.kts | grep -Eo '[0-9]+' | head -1)
+          VERSION_NAME=$(grep -Eo 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' android/app/build.gradle.kts | cut -d'"' -f2 | head -1)
+          test -n "$VERSION_CODE"
+          test -n "$VERSION_NAME"
+          APK_FILE=$(basename "$(ls release/*.apk | head -1)")
+          APK_SHA256=$(sha256sum "release/${APK_FILE}" | awk '{print $1}')
           (cd release && sha256sum ./*.apk > "SHA256SUMS-android-${GITHUB_REF_NAME}.txt")
+          jq -n \
+            --arg pkg "com.micov.wxxyshall" \
+            --arg tag "${GITHUB_REF_NAME}" \
+            --arg vname "$VERSION_NAME" \
+            --argjson vcode "$VERSION_CODE" \
+            --arg apk "$APK_FILE" \
+            --arg sha "$APK_SHA256" \
+            '{packageName: $pkg, tagName: $tag, versionName: $vname, versionCode: $vcode, apkName: $apk, sha256: $sha}' \
+            > release/update-android.json
 
       - uses: softprops/action-gh-release@v2
         with:

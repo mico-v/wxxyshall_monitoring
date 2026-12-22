@@ -1,24 +1,36 @@
 package com.micov.wxxyshall.ui.theme
 
 import android.app.Activity
+import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
+import com.micov.wxxyshall.domain.DEFAULT_CUSTOM_THEME_HEX
+import com.micov.wxxyshall.domain.ThemeAppearance
 import com.micov.wxxyshall.domain.ThemeMode
+import com.micov.wxxyshall.domain.ThemePalette
+import com.micov.wxxyshall.domain.normalizeHexColor
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0B6B4F),
@@ -205,16 +217,151 @@ private val AppShapes =
         extraLarge = RoundedCornerShape(20.dp),
     )
 
+/** Lightweight HSL tonal generator for user-selected seed colors (zero extra dependencies). */
+internal fun tonalColorScheme(seedArgb: Int, dark: Boolean): ColorScheme {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(seedArgb, hsl)
+    fun tone(
+        lightness: Float,
+        saturation: Float = hsl[1].coerceIn(0.18f, 0.48f),
+        hueShift: Float = 0f,
+    ): Color =
+        Color(
+            ColorUtils.HSLToColor(
+                floatArrayOf((hsl[0] + hueShift + 360f) % 360f, saturation, lightness)
+            )
+        )
+    return if (dark) {
+        darkColorScheme(
+            primary = tone(0.79f),
+            onPrimary = tone(0.17f),
+            primaryContainer = tone(0.27f),
+            onPrimaryContainer = tone(0.91f),
+            secondary = tone(0.78f, 0.14f),
+            onSecondary = tone(0.16f, 0.14f),
+            secondaryContainer = tone(0.25f, 0.16f),
+            onSecondaryContainer = tone(0.90f, 0.15f),
+            tertiary = tone(0.80f, 0.22f, 55f),
+            onTertiary = tone(0.18f, 0.20f, 55f),
+            tertiaryContainer = tone(0.25f, 0.20f, 55f),
+            onTertiaryContainer = tone(0.91f, 0.20f, 55f),
+            background = tone(0.075f, 0.11f),
+            onBackground = tone(0.91f, 0.06f),
+            surface = tone(0.09f, 0.11f),
+            onSurface = tone(0.91f, 0.06f),
+            surfaceVariant = tone(0.23f, 0.10f),
+            onSurfaceVariant = tone(0.76f, 0.07f),
+            outline = tone(0.57f, 0.08f),
+            outlineVariant = tone(0.29f, 0.09f),
+            surfaceContainerLowest = tone(0.055f, 0.10f),
+            surfaceContainerLow = tone(0.12f, 0.12f),
+            surfaceContainer = tone(0.15f, 0.12f),
+            surfaceContainerHigh = tone(0.19f, 0.12f),
+            surfaceContainerHighest = tone(0.23f, 0.12f),
+            error = Color(0xFFFFB4AB),
+            onError = Color(0xFF690005),
+            errorContainer = Color(0xFF93000A),
+            onErrorContainer = Color(0xFFFFDAD6),
+        )
+    } else {
+        lightColorScheme(
+            primary = tone(0.35f),
+            onPrimary = Color.White,
+            primaryContainer = tone(0.90f, 0.28f),
+            onPrimaryContainer = tone(0.18f),
+            secondary = tone(0.38f, 0.14f),
+            onSecondary = Color.White,
+            secondaryContainer = tone(0.91f, 0.19f),
+            onSecondaryContainer = tone(0.21f, 0.18f),
+            tertiary = tone(0.40f, 0.24f, 55f),
+            onTertiary = Color.White,
+            tertiaryContainer = tone(0.92f, 0.28f, 55f),
+            onTertiaryContainer = tone(0.23f, 0.23f, 55f),
+            background = tone(0.978f, 0.24f),
+            onBackground = tone(0.14f, 0.12f),
+            surface = tone(0.985f, 0.22f),
+            onSurface = tone(0.14f, 0.12f),
+            surfaceVariant = tone(0.91f, 0.14f),
+            onSurfaceVariant = tone(0.36f, 0.09f),
+            outline = tone(0.52f, 0.07f),
+            outlineVariant = tone(0.82f, 0.11f),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = tone(0.95f, 0.22f),
+            surfaceContainer = tone(0.925f, 0.20f),
+            surfaceContainerHigh = tone(0.90f, 0.20f),
+            surfaceContainerHighest = tone(0.875f, 0.18f),
+            error = Color(0xFFBA1A1A),
+            onError = Color.White,
+            errorContainer = Color(0xFFFFDAD6),
+            onErrorContainer = Color(0xFF410002),
+        )
+    }
+}
+
+internal fun isDarkAppearance(mode: ThemeMode, systemDark: Boolean): Boolean =
+    when (mode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+/** Shared resolver used by both Compose screens and home screen AppWidget tinting. */
+internal fun resolveColorScheme(
+    context: Context,
+    appearance: ThemeAppearance,
+    systemDark: Boolean,
+): ColorScheme {
+    val dark = isDarkAppearance(appearance.mode, systemDark)
+    val base =
+        when (appearance.palette) {
+            ThemePalette.EMERALD -> if (dark) DarkColors else LightColors
+            ThemePalette.WALLPAPER ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                } else {
+                    if (dark) DarkColors else LightColors
+                }
+            ThemePalette.CUSTOM -> {
+                val hex = normalizeHexColor(appearance.customHex) ?: DEFAULT_CUSTOM_THEME_HEX
+                val argb = (0xFF000000L or hex.toLong(16)).toInt()
+                tonalColorScheme(argb, dark)
+            }
+            else -> tonalColorScheme(appearance.palette.seedRgb.toInt(), dark)
+        }
+    return if (dark && appearance.pureBlackDark) {
+        base.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceDim = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF101312),
+            surfaceContainer = Color(0xFF161A18),
+        )
+    } else {
+        base
+    }
+}
+
 @Composable
 fun WxxyshallTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    WxxyshallTheme(appearance = ThemeAppearance(mode = themeMode), content = content)
+}
+
+@Composable
+fun WxxyshallTheme(
+    appearance: ThemeAppearance,
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = isDarkAppearance(appearance.mode, systemDark)
+    val colorScheme =
+        remember(context, appearance, systemDark) {
+            resolveColorScheme(context, appearance, systemDark)
+        }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -226,7 +373,7 @@ fun WxxyshallTheme(
         }
     }
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = AppTypography,
         shapes = AppShapes,
         content = content,

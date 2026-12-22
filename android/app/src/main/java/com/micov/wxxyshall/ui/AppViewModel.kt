@@ -26,11 +26,14 @@ import com.micov.wxxyshall.domain.SchoolSession
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.domain.TargetDraft
 import com.micov.wxxyshall.domain.ThemeMode
+import com.micov.wxxyshall.domain.ThemePalette
 import com.micov.wxxyshall.domain.TransactionQueryFilter
 import com.micov.wxxyshall.domain.UsageAnalytics
 import com.micov.wxxyshall.domain.UsageSummary
 import com.micov.wxxyshall.domain.monthKey
 import com.micov.wxxyshall.domain.parseMonthKey
+import com.micov.wxxyshall.widget.DormWidgetAppearance
+import com.micov.wxxyshall.widget.DormWidgetUpdater
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +108,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val biometricPaymentsEnabled = container.appSettings.biometricPaymentsEnabled
     val themeMode = container.appSettings.themeMode
+    val themePalette = container.appSettings.themePalette
+    val customThemeHex = container.appSettings.customThemeHex
+    val pureBlackDark = container.appSettings.pureBlackDark
     val recentReadingLimit = container.appSettings.recentReadingLimit
     private val _ordersUiState = MutableStateFlow(OrdersUiState())
     val ordersUiState: StateFlow<OrdersUiState> = _ordersUiState.asStateFlow()
@@ -281,6 +287,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _message.value = if (cacheClearFailed) "登录已退出，订单缓存清理失败，可清除应用数据移除" else null
             clearOrdersCache()
             clearCampusCardCache()
+            DormWidgetUpdater.enqueueLocalRefresh(getApplication())
         }
     }
 
@@ -427,12 +434,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (existing != null && existing.key != saved.key) {
             container.targetRepository.delete(existing.key)
         }
+        DormWidgetUpdater.enqueueLocalRefresh(getApplication())
         container.scheduler.collectNow(force = false)
         saved
     }
 
     suspend fun deleteTarget(target: Target): Result<Unit> = runCatching {
         container.targetRepository.delete(target.key)
+        DormWidgetUpdater.enqueueLocalRefresh(getApplication())
     }
 
     fun ensureOrdersLoaded() {
@@ -1016,6 +1025,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         container.appSettings.setThemeMode(mode)
+        DormWidgetAppearance.recolorAll(getApplication())
+    }
+
+    fun setThemePalette(palette: ThemePalette) {
+        container.appSettings.setThemePalette(palette)
+        DormWidgetAppearance.recolorAll(getApplication())
+    }
+
+    fun setCustomThemeHex(hex: String) {
+        container.appSettings.setCustomThemeHex(hex)
+        DormWidgetAppearance.recolorAll(getApplication())
+    }
+
+    fun setPureBlackDark(enabled: Boolean) {
+        container.appSettings.setPureBlackDark(enabled)
+        DormWidgetAppearance.recolorAll(getApplication())
     }
 
     fun setRecentReadingLimit(limit: Int) {

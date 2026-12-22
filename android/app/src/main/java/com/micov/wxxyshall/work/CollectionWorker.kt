@@ -23,7 +23,10 @@ class CollectionWorker(appContext: Context, params: WorkerParameters) :
                 } else {
                     app.container.collector.collectDue()
                 }
-            if (!result.busy) app.container.collectionStatus.record(result)
+            if (!result.busy) {
+                app.container.collectionStatus.record(result)
+                com.micov.wxxyshall.widget.DormWidgetUpdater.refreshAllFromLocal(applicationContext)
+            }
             // Do not cancel periodic work here: a concurrent login may have scheduled new work.
             // With no session the collector performs no school requests; explicit logout cancels
             // it.

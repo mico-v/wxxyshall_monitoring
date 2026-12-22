@@ -21,7 +21,18 @@ class MainActivity : FragmentActivity() {
         val settings = (application as WxxyshallApp).container.appSettings
         setContent {
             val themeMode by settings.themeMode.collectAsStateWithLifecycle()
-            WxxyshallTheme(themeMode) {
+            val themePalette by settings.themePalette.collectAsStateWithLifecycle()
+            val customThemeHex by settings.customThemeHex.collectAsStateWithLifecycle()
+            val pureBlackDark by settings.pureBlackDark.collectAsStateWithLifecycle()
+            WxxyshallTheme(
+                appearance =
+                    com.micov.wxxyshall.domain.ThemeAppearance(
+                        mode = themeMode,
+                        palette = themePalette,
+                        customHex = customThemeHex,
+                        pureBlackDark = pureBlackDark,
+                    )
+            ) {
                 WxxyshallRoot(this)
             }
         }

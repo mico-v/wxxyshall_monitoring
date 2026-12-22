@@ -400,6 +400,44 @@ fun EmptyBlock(text: String, modifier: Modifier = Modifier, supportingText: Stri
     }
 }
 
+/**
+ * Automatically stacks primary and secondary actions vertically on narrow viewports (`< 300dp`) or
+ * large accessibility font scales (`> 1.25x`) so button labels are never truncated.
+ */
+@Composable
+fun AdaptiveDialogActions(
+    modifier: Modifier = Modifier,
+    secondary: (@Composable (Modifier) -> Unit)? = null,
+    primary: @Composable (Modifier) -> Unit,
+) {
+    val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val stack = maxWidth < 300.dp || largeFont
+        if (stack) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                primary(Modifier.fillMaxWidth())
+                secondary?.invoke(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (secondary != null) {
+                    secondary(Modifier.weight(1f))
+                    primary(Modifier.weight(1f))
+                } else {
+                    primary(Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
 fun formatBalance(value: Double?): String =
     value?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
 

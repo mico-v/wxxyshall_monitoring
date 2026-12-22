@@ -1,8 +1,21 @@
-# Android 数据列表与表格 UI 参考
+# Android 数据列表、小组件与交互 UI 参考
 
-更新时间：2026-11-29
+更新时间：2026-12-22
 
 ## 参考项目
+
+### Hanyu-lianjiang/dian-android
+
+- 仓库：https://github.com/Hanyu-lianjiang/dian-android
+- 用途：同类高校宿舍电费 Android 客户端的桌面小组件配色、GitHub Release 应用内更新校验与个性化主题细节参考。
+- 采纳并按纯本地架构改造：
+  - **原生桌面小组件（Room 驱动）**：借鉴 `RemoteViews` 状态胶囊与重着色机制，使用 WCAG `4.5:1` 相对亮度交界点二分混色保证任意自选主题色下的可读性，并提供离屏 `RemoteViews.apply` + `reapply` 对比度自动化插桩校验；改为直接读取本地 Room 读数与 `UsageAnalytics` 续航预测，手动刷新委托给 `WorkManager` + `RequestPacer`，支持多小组件独立绑定不同宿舍与深链直达。
+  - **GitHub Releases 安全检查更新**：借鉴 HTTPS GitHub 主机与逐跳重定向白名单、流式 `SHA-256` 完整性校验、安装前 APK 包名 + 签名证书 SHA-256 指纹 + `versionCode` 单调递增三重校验，并在 CI 发布流水线自动生成 `update-android.json`（同时向后兼容 `SHA256SUMS-android-*.txt`）。
+  - **主题调色盘与小屏/大字号适配**：支持 Android 12+ Material You 壁纸动态取色、OLED 纯黑深色背景、轻量级零依赖 HSL 种子调色盘（翠绿/雾蓝/鸢尾/蔷薇/麦芽 + 6 位自选 HEX）、`< 300dp` 或 `fontScale > 1.25x` 自动纵向堆叠的 `AdaptiveDialogActions`，以及超过 8 项时支持即时关键字检索的校区/楼栋/房间选择弹窗。
+- 未引入：
+  - 不引入 `SCHEDULE_EXACT_ALARM` 每 5 分钟后台精确闹钟轮询（避免耗电、系统权限限制与学校网关限流风险）。
+  - 不引入第三方 `miuix` UI 框架依赖（保持标准 Jetpack Compose Material 3 与约 2.6 MB 轻量 R8 体积）。
+  - 不引入 AGSL 液态玻璃悬浮底栏（保持清晰稳定的标准 Material 3 导航栏与宽屏 `NavigationRail`）。
 
 ### Android Compose Samples
 

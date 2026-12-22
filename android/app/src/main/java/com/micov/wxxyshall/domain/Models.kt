@@ -26,6 +26,35 @@ enum class ThemeMode(val wireValue: String) {
     }
 }
 
+enum class ThemePalette(val wireValue: String, val label: String, val seedRgb: Long) {
+    EMERALD("emerald", "翠绿", 0xFF0B6B4F),
+    WALLPAPER("wallpaper", "壁纸动态", 0xFF315E8A),
+    MIST("mist", "雾蓝", 0xFF477582),
+    IRIS("iris", "鸢尾", 0xFF786695),
+    ROSE("rose", "蔷薇", 0xFF9A6579),
+    SAND("sand", "麦芽", 0xFF8B7349),
+    CUSTOM("custom", "自选颜色", 0xFF0B6B4F);
+
+    companion object {
+        fun fromWire(value: String?): ThemePalette =
+            entries.firstOrNull { it.wireValue == value } ?: EMERALD
+    }
+}
+
+const val DEFAULT_CUSTOM_THEME_HEX = "0B6B4F"
+
+fun normalizeHexColor(raw: String?): String? {
+    val cleaned = raw?.trim()?.removePrefix("#")?.uppercase() ?: return null
+    return cleaned.takeIf { it.length == 6 && it.all { ch -> ch in '0'..'9' || ch in 'A'..'F' } }
+}
+
+data class ThemeAppearance(
+    val mode: ThemeMode = ThemeMode.SYSTEM,
+    val palette: ThemePalette = ThemePalette.EMERALD,
+    val customHex: String = DEFAULT_CUSTOM_THEME_HEX,
+    val pureBlackDark: Boolean = false,
+)
+
 data class SchoolSession(
     val accessToken: String,
     val refreshToken: String = "",

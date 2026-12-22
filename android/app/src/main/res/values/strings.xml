@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">宿舍电费</string>
+    <string name="widget_description">在桌面查看本地采集的宿舍剩余电量与续航预测，点击直达详情</string>
+    <string name="widget_refresh_description">立即刷新宿舍电量</string>
 </resources>

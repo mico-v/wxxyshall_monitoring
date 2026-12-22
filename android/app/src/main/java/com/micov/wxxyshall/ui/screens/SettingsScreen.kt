@@ -1,10 +1,15 @@
 package com.micov.wxxyshall.ui.screens
 
+import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,24 +19,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,36 +56,71 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.domain.RECENT_READING_LIMIT_OPTIONS
 import com.micov.wxxyshall.domain.ThemeMode
+import com.micov.wxxyshall.domain.ThemePalette
+import com.micov.wxxyshall.domain.normalizeHexColor
 import com.micov.wxxyshall.ui.AppViewModel
+import com.micov.wxxyshall.ui.components.AdaptiveDialogActions
 import com.micov.wxxyshall.ui.components.AppFilterChip
 import com.micov.wxxyshall.ui.components.PageTopBar
 import com.micov.wxxyshall.ui.components.Panel
 import com.micov.wxxyshall.ui.components.SectionHeading
 import com.micov.wxxyshall.ui.components.StatusPill
+import com.micov.wxxyshall.widget.DormWidgetConfigActivity
+import com.micov.wxxyshall.widget.DormWidgetUpdater
+
+private val PRESET_PALETTES =
+    listOf(
+        ThemePalette.EMERALD,
+        ThemePalette.WALLPAPER,
+        ThemePalette.MIST,
+        ThemePalette.IRIS,
+        ThemePalette.ROSE,
+        ThemePalette.SAND,
+    )
 
 @Composable
 fun SettingsScreen(viewModel: AppViewModel, onAbout: () -> Unit = {}) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val targets by viewModel.targets.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricPaymentsEnabled.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val themePalette by viewModel.themePalette.collectAsStateWithLifecycle()
+    val customThemeHex by viewModel.customThemeHex.collectAsStateWithLifecycle()
+    val pureBlackDark by viewModel.pureBlackDark.collectAsStateWithLifecycle()
     val recentReadingLimit by viewModel.recentReadingLimit.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var notificationsEnabled by remember { mutableStateOf(true) }
+    var widgetIds by remember { mutableStateOf(DormWidgetUpdater.activeWidgetIds(context)) }
     com.micov.wxxyshall.ui.components.OnResume {
         notificationsEnabled =
             androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        widgetIds = DormWidgetUpdater.activeWidgetIds(context)
     }
     var confirmLogout by remember { mutableStateOf(false) }
+    var choosingWidgetDialog by remember { mutableStateOf(false) }
+    var hexInput by rememberSaveable(customThemeHex) { mutableStateOf(customThemeHex) }
     var category by rememberSaveable { mutableIntStateOf(0) }
     val categories = listOf("外观", "配置", "安全", "调试")
+
+    fun openWidgetConfig(widgetId: Int) {
+        context.startActivity(
+            Intent(context, DormWidgetConfigActivity::class.java)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -165,8 +212,8 @@ fun SettingsScreen(viewModel: AppViewModel, onAbout: () -> Unit = {}) {
                 0 -> {
                     item(key = "theme") {
                         SettingsCard(
-                            title = "外观",
-                            supportingText = "状态栏、导航栏和所有页面会同步切换",
+                            title = "外观与明暗",
+                            supportingText = "状态栏、导航栏、页面与桌面小组件同步切换",
                         ) {
                             Row(
                                 modifier =
@@ -186,6 +233,100 @@ fun SettingsScreen(viewModel: AppViewModel, onAbout: () -> Unit = {}) {
                                                 }
                                             )
                                         },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .toggleable(
+                                            value = pureBlackDark,
+                                            role = Role.Switch,
+                                            onValueChange = viewModel::setPureBlackDark,
+                                        )
+                                        .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "纯黑深色背景（OLED）",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = "暗色模式下使用纯黑底色，降低 OLED 屏幕显示功耗",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = pureBlackDark, onCheckedChange = null)
+                            }
+                        }
+                    }
+                    item(key = "palette") {
+                        SettingsCard(
+                            title = "主题配色",
+                            supportingText =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    "支持 Android 12+ 壁纸动态取色、柔和预设色与自选 HEX"
+                                } else {
+                                    "柔和预设色与自选 HEX（Android 12+ 额外支持壁纸取色）"
+                                },
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                PRESET_PALETTES.forEach { option ->
+                                    if (
+                                        option == ThemePalette.WALLPAPER &&
+                                            Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                                    ) {
+                                        return@forEach
+                                    }
+                                    PaletteSwatchItem(
+                                        palette = option,
+                                        selected = themePalette == option,
+                                        onClick = { viewModel.setThemePalette(option) },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            val normalizedHex = normalizeHexColor(hexInput)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = hexInput,
+                                    onValueChange = {
+                                        hexInput = it.trim().removePrefix("#").take(6).uppercase()
+                                    },
+                                    label = { Text("自选颜色 HEX") },
+                                    prefix = { Text("#") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    onClick = {
+                                        val valid = normalizedHex ?: return@Button
+                                        viewModel.setCustomThemeHex(valid)
+                                        viewModel.setThemePalette(ThemePalette.CUSTOM)
+                                    },
+                                    enabled = normalizedHex != null,
+                                ) {
+                                    Text(
+                                        if (
+                                            themePalette == ThemePalette.CUSTOM &&
+                                                normalizedHex == customThemeHex
+                                        ) {
+                                            "已应用"
+                                        } else {
+                                            "应用"
+                                        }
                                     )
                                 }
                             }
@@ -209,6 +350,48 @@ fun SettingsScreen(viewModel: AppViewModel, onAbout: () -> Unit = {}) {
                                         onClick = { viewModel.setRecentReadingLimit(limit) },
                                         label = { Text("$limit 条") },
                                     )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "home-widgets") {
+                        SettingsCard(
+                            title = "桌面小组件",
+                            supportingText =
+                                if (widgetIds.isEmpty()) {
+                                    "长按系统主屏幕即可添加“宿舍电费”小组件，实时展示本地余电与续航"
+                                } else {
+                                    "当前主屏幕已添加 ${widgetIds.size} 个小组件，复用本地读数零额外网络请求"
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        DormWidgetUpdater.enqueueLocalRefresh(context)
+                                    },
+                                    enabled = widgetIds.isNotEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("同步显示")
+                                }
+                                if (widgetIds.isNotEmpty()) {
+                                    Button(
+                                        onClick = {
+                                            if (widgetIds.size == 1) {
+                                                openWidgetConfig(widgetIds.first())
+                                            } else {
+                                                choosingWidgetDialog = true
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("更换宿舍")
+                                    }
                                 }
                             }
                         }
@@ -344,6 +527,148 @@ fun SettingsScreen(viewModel: AppViewModel, onAbout: () -> Unit = {}) {
             },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
         )
+    }
+
+    if (choosingWidgetDialog && widgetIds.isNotEmpty()) {
+        val targetsByKey = remember(targets) { targets.associateBy { it.key } }
+        Dialog(onDismissRequest = { choosingWidgetDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "选择要配置的小组件",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = "主屏幕存在多个宿舍电费小组件，请选择需要更换绑定宿舍的一项：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        widgetIds.forEachIndexed { index, id ->
+                            val boundKey = DormWidgetUpdater.boundTargetKey(context, id)
+                            val boundTarget = targetsByKey[boundKey] ?: targets.firstOrNull()
+                            val roomDesc =
+                                if (boundTarget != null) {
+                                    val title = boundTarget.label.ifBlank { boundTarget.room }
+                                    "$title（${boundTarget.campus} · ${boundTarget.building} ${boundTarget.room}）"
+                                } else {
+                                    "未绑定宿舍"
+                                }
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier =
+                                    Modifier.fillMaxWidth().clickable {
+                                        choosingWidgetDialog = false
+                                        openWidgetConfig(id)
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "小组件 #${index + 1}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        Text(
+                                            text = roomDesc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    AdaptiveDialogActions(
+                        primary = { actionModifier ->
+                            OutlinedButton(
+                                onClick = { choosingWidgetDialog = false },
+                                modifier = actionModifier,
+                            ) {
+                                Text("关闭")
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaletteSwatchItem(
+    palette: ThemePalette,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val swatchColor = Color(palette.seedRgb)
+    val borderColor =
+        if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color =
+            if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            Modifier.semantics(mergeDescendants = true) {
+                    role = Role.RadioButton
+                    this.selected = selected
+                    contentDescription = palette.label
+                }
+                .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier.size(32.dp)
+                        .background(swatchColor, CircleShape)
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = borderColor,
+                            shape = CircleShape,
+                        ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = palette.label,
+                style = MaterialTheme.typography.labelMedium,
+                color =
+                    if (selected) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

@@ -1,30 +1,37 @@
 package com.micov.wxxyshall.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +47,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.data.cache.SchoolOptionKeys
 import com.micov.wxxyshall.domain.NotificationMode
@@ -47,6 +55,7 @@ import com.micov.wxxyshall.domain.Option
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.domain.TargetDraft
 import com.micov.wxxyshall.ui.AppViewModel
+import com.micov.wxxyshall.ui.components.AdaptiveDialogActions
 import com.micov.wxxyshall.ui.components.AppFilterChip
 import com.micov.wxxyshall.ui.components.PageTopBar
 import com.micov.wxxyshall.ui.components.Panel
@@ -55,7 +64,6 @@ import kotlinx.coroutines.launch
 
 private val NOTIFY_TIME_REGEX = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddRoomScreen(
     viewModel: AppViewModel,
@@ -414,7 +422,6 @@ fun AddRoomScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SelectionField(
     label: String,
@@ -426,36 +433,233 @@ private fun SelectionField(
     onRefresh: () -> Unit = {},
     onSelected: (Option) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = {
-            if (enabled) {
-                expanded = it
-                if (it) onOpen()
+    var dialogOpen by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    LaunchedEffect(interactionSource, enabled) {
+        interactionSource.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release && enabled) {
+                dialogOpen = true
+                onOpen()
+            }
+        }
+    }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = {},
+        readOnly = true,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        label = { Text(label) },
+        trailingIcon = {
+            IconButton(
+                onClick = {
+                    if (enabled) {
+                        dialogOpen = true
+                        onOpen()
+                    }
+                },
+                enabled = enabled,
+            ) {
+                Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择$label")
             }
         },
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = {},
-            readOnly = true,
-            enabled = enabled,
-            label = { Text(label) },
-            trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    if (dialogOpen) {
+        OptionPickerDialog(
+            label = label,
+            selectedName = value,
+            options = options,
+            loading = loading,
+            onRefresh = onRefresh,
+            onDismiss = { dialogOpen = false },
+            onSelected = { option ->
+                dialogOpen = false
+                onSelected(option)
+            },
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            if (loading) DropdownMenuItem(text = { Text("正在更新选项…") }, onClick = {}, enabled = false)
-            if (!loading && options.isEmpty())
-                DropdownMenuItem(text = { Text("暂无选项，可关闭后重试") }, onClick = {}, enabled = false)
-            DropdownMenuItem(text = { Text("刷新选项") }, onClick = onRefresh, enabled = !loading)
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(option.name) },
-                    onClick = {
-                        expanded = false
-                        onSelected(option)
+    }
+}
+
+@Composable
+private fun OptionPickerDialog(
+    label: String,
+    selectedName: String,
+    options: List<Option>,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+    onSelected: (Option) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val filtered =
+        remember(options, query) {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) options
+            else
+                options.filter {
+                    it.name.contains(trimmed, ignoreCase = true) ||
+                        it.value.contains(trimmed, ignoreCase = true)
+                }
+        }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "选择$label",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        if (options.isNotEmpty()) {
+                            Text(
+                                text = "共 ${options.size} 项可选",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !loading,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Refresh,
+                            contentDescription = "刷新${label}选项",
+                        )
+                    }
+                }
+
+                if (loading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                if (options.size > 8) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        placeholder = { Text("搜索$label") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Search,
+                                contentDescription = null,
+                            )
+                        },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(
+                                        Icons.Outlined.Clear,
+                                        contentDescription = "清除搜索",
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                when {
+                    loading && options.isEmpty() -> {
+                        Text(
+                            text = "正在更新${label}选项…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    options.isEmpty() -> {
+                        Text(
+                            text = "暂无可选$label，请确认已登录学校账号后点击右上角刷新重试。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    filtered.isEmpty() -> {
+                        Text(
+                            text = "没有匹配“${query.trim()}”的$label",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(
+                                items = filtered,
+                                key = { it.value },
+                            ) { option ->
+                                val isCurrent =
+                                    option.name == selectedName || option.value == selectedName
+                                Surface(
+                                    onClick = { onSelected(option) },
+                                    shape = MaterialTheme.shapes.small,
+                                    color =
+                                        if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier =
+                                            Modifier.fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = option.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color =
+                                                if (isCurrent) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isCurrent) {
+                                            Icon(
+                                                Icons.Outlined.Check,
+                                                contentDescription = "已选择",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AdaptiveDialogActions(
+                    secondary = { mod ->
+                        OutlinedButton(onClick = onRefresh, enabled = !loading, modifier = mod) {
+                            Text("刷新选项")
+                        }
+                    },
+                    primary = { mod ->
+                        Button(onClick = onDismiss, modifier = mod) { Text("关闭") }
                     },
                 )
             }
