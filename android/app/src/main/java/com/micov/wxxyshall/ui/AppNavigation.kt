@@ -439,6 +439,9 @@ private fun MainNavigation(
                                         SettingsScreen(
                                             viewModel = viewModel,
                                             onAbout = { navController.navigate(Routes.ABOUT) },
+                                            onOpenSection = { section ->
+                                                navController.navigate(section.route)
+                                            },
                                         )
                                 }
                             }
@@ -480,24 +483,30 @@ private fun MainNavigation(
                                             it.room == room
                                     }
                                 }
-                            RoomDetailScreen(
-                                viewModel = viewModel,
-                                target = target,
-                                onBack = { navController.popBackStack() },
-                                onEdit = {
-                                    target?.let { navController.navigate(Routes.editRoom(it.key)) }
-                                },
-                                onRecharge = {
-                                    target?.let {
-                                        navController.navigate(
-                                            Routes.recharge(it.campus, it.building, it.room)
-                                        )
-                                    }
-                                },
-                                onOpenTable = {
-                                    target?.let { navController.navigate(Routes.readings(it.key)) }
-                                },
-                            )
+                            com.micov.wxxyshall.ui.theme.DormThemeOverride(target?.colorHex) {
+                                RoomDetailScreen(
+                                    viewModel = viewModel,
+                                    target = target,
+                                    onBack = { navController.popBackStack() },
+                                    onEdit = {
+                                        target?.let {
+                                            navController.navigate(Routes.editRoom(it.key))
+                                        }
+                                    },
+                                    onRecharge = {
+                                        target?.let {
+                                            navController.navigate(
+                                                Routes.recharge(it.campus, it.building, it.room)
+                                            )
+                                        }
+                                    },
+                                    onOpenTable = {
+                                        target?.let {
+                                            navController.navigate(Routes.readings(it.key))
+                                        }
+                                    },
+                                )
+                            }
                         }
                         composable(
                             route = Routes.READINGS,
@@ -513,11 +522,13 @@ private fun MainNavigation(
                             val key = entry.arguments?.getString("key").orEmpty()
                             val target =
                                 remember(targets, key) { targets.firstOrNull { it.key == key } }
-                            ReadingTableScreen(
-                                viewModel = viewModel,
-                                target = target,
-                                onBack = { navController.popBackStack() },
-                            )
+                            com.micov.wxxyshall.ui.theme.DormThemeOverride(target?.colorHex) {
+                                ReadingTableScreen(
+                                    viewModel = viewModel,
+                                    target = target,
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
                         }
                         composable(
                             route = Routes.EDIT_ROOM,
@@ -570,12 +581,14 @@ private fun MainNavigation(
                                             it.room == room
                                     }
                                 }
-                            RechargeScreen(
-                                viewModel = viewModel,
-                                target = target,
-                                biometric = biometric,
-                                onBack = { navController.popBackStack() },
-                            )
+                            com.micov.wxxyshall.ui.theme.DormThemeOverride(target?.colorHex) {
+                                RechargeScreen(
+                                    viewModel = viewModel,
+                                    target = target,
+                                    biometric = biometric,
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
                         }
                         // Compatibility with tab destinations saved by older app versions.
                         listOf(
@@ -609,6 +622,15 @@ private fun MainNavigation(
                                 orderId = entry.arguments?.getString("orderId").orEmpty(),
                                 onBack = { navController.popBackStack() },
                             )
+                        }
+                        com.micov.wxxyshall.ui.screens.SettingsSection.entries.forEach { section ->
+                            composable(section.route) {
+                                com.micov.wxxyshall.ui.screens.SettingsSectionScreen(
+                                    section = section,
+                                    viewModel = viewModel,
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
                         }
                         composable(Routes.ABOUT) {
                             AboutScreen(onBack = { navController.popBackStack() })

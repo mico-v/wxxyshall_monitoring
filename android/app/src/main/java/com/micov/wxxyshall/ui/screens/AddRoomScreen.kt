@@ -1,5 +1,6 @@
 package com.micov.wxxyshall.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -91,6 +93,11 @@ fun AddRoomScreen(
         rememberSaveable(existing?.key) {
             mutableStateOf((existing?.lowBalanceThreshold ?: 10.0).toString())
         }
+    var dormColorHex by
+        rememberSaveable(existing?.key) {
+            mutableStateOf(com.micov.wxxyshall.domain.normalizeHexColor(existing?.colorHex).orEmpty())
+        }
+    var showColorWheel by remember { mutableStateOf(false) }
     val campuses = optionSnapshots[SchoolOptionKeys.CAMPUSES]?.options.orEmpty()
     val buildings = optionSnapshots[SchoolOptionKeys.buildings(campus)]?.options.orEmpty()
     val rooms = optionSnapshots[SchoolOptionKeys.rooms(campus, building)]?.options.orEmpty()
@@ -150,6 +157,7 @@ fun AddRoomScreen(
         }
     }
 
+    com.micov.wxxyshall.ui.theme.DormThemeOverride(dormColorHex) {
     Scaffold(
         topBar = {
             Column {
@@ -279,6 +287,81 @@ fun AddRoomScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            item(key = "dorm-color") {
+                Panel {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "宿舍专属颜色",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text =
+                                if (dormColorHex.isEmpty()) {
+                                    "当前跟随应用全局主题色；可为不同宿舍指定独立颜色与桌面小组件配色"
+                                } else {
+                                    "已启用宿舍独立配色（#$dormColorHex），同步应用于总览、详情页与绑定小组件"
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val presetDormColors =
+                            remember {
+                                listOf(
+                                    com.micov.wxxyshall.domain.ThemePalette.EMERALD,
+                                    com.micov.wxxyshall.domain.ThemePalette.MIST,
+                                    com.micov.wxxyshall.domain.ThemePalette.IRIS,
+                                    com.micov.wxxyshall.domain.ThemePalette.ROSE,
+                                    com.micov.wxxyshall.domain.ThemePalette.SAND,
+                                )
+                            }
+                        val presetHexSet =
+                            remember(presetDormColors) {
+                                presetDormColors
+                                    .map { "%06X".format(it.seedRgb and 0xFFFFFFL) }
+                                    .toSet()
+                            }
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            com.micov.wxxyshall.ui.components.ColorSwatchOption(
+                                label = "跟随主题",
+                                swatchColor = null,
+                                selected = dormColorHex.isEmpty(),
+                                onClick = { if (!saving) dormColorHex = "" },
+                            )
+                            presetDormColors.forEach { preset ->
+                                val hex = "%06X".format(preset.seedRgb and 0xFFFFFFL)
+                                com.micov.wxxyshall.ui.components.ColorSwatchOption(
+                                    label = preset.label,
+                                    swatchColor = androidx.compose.ui.graphics.Color(preset.seedRgb),
+                                    selected = dormColorHex == hex,
+                                    onClick = { if (!saving) dormColorHex = hex },
+                                )
+                            }
+                            val isCustomWheel =
+                                dormColorHex.isNotEmpty() && dormColorHex !in presetHexSet
+                            com.micov.wxxyshall.ui.components.ColorSwatchOption(
+                                label = if (isCustomWheel) "#$dormColorHex" else "颜色轮盘",
+                                swatchColor =
+                                    dormColorHex
+                                        .takeIf { it.isNotEmpty() }
+                                        ?.let {
+                                            androidx.compose.ui.graphics.Color(
+                                                0xFF000000L or it.toLong(16)
+                                            )
+                                        },
+                                selected = isCustomWheel,
+                                rainbowRing = true,
+                                onClick = { if (!saving) showColorWheel = true },
+                            )
+                        }
+                    }
+                }
+            }
             item(key = "interval") {
                 OutlinedTextField(
                     value = interval,
@@ -399,6 +482,7 @@ fun AddRoomScreen(
                                 notifyMode = notifyMode,
                                 notifyTime = notifyTime,
                                 lowBalanceThreshold = thresholdValue ?: -1.0,
+                                colorHex = dormColorHex,
                             )
                         scope.launch {
                             saving = true
@@ -419,6 +503,28 @@ fun AddRoomScreen(
                 }
             }
         }
+    }
+    }
+
+    if (showColorWheel) {
+        com.micov.wxxyshall.ui.components.ColorWheelPickerDialog(
+            title = "选择宿舍专属颜色",
+            initialHex =
+                dormColorHex.ifBlank {
+                    com.micov.wxxyshall.domain.DEFAULT_CUSTOM_THEME_HEX
+                },
+            onDismiss = { showColorWheel = false },
+            onConfirm = { pickedHex ->
+                dormColorHex = pickedHex
+                showColorWheel = false
+            },
+            onResetDefault =
+                if (dormColorHex.isNotEmpty()) {
+                    { dormColorHex = "" }
+                } else {
+                    null
+                },
+        )
     }
 }
 

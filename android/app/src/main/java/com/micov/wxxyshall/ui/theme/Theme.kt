@@ -342,6 +342,14 @@ internal fun resolveColorScheme(
     }
 }
 
+private data class ThemeContextState(
+    val darkTheme: Boolean = false,
+    val pureBlackDark: Boolean = false,
+)
+
+private val LocalThemeContext =
+    androidx.compose.runtime.compositionLocalOf { ThemeContextState() }
+
 @Composable
 fun WxxyshallTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -372,10 +380,56 @@ fun WxxyshallTheme(
             }
         }
     }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalThemeContext provides
+            ThemeContextState(
+                darkTheme = darkTheme,
+                pureBlackDark = appearance.pureBlackDark,
+            )
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content,
+        )
+    }
+}
+
+/**
+ * Overrides [MaterialTheme.colorScheme] with a dorm-specific tonal palette when [colorHex] is a
+ * valid 6-digit hex color, while preserving current light/dark mode and pure-black OLED surfaces.
+ */
+@Composable
+fun DormThemeOverride(
+    colorHex: String?,
+    content: @Composable () -> Unit,
+) {
+    val validHex = normalizeHexColor(colorHex)
+    if (validHex == null) {
+        content()
+        return
+    }
+    val context = LocalContext.current
+    val themeCtx = LocalThemeContext.current
+    val dormScheme =
+        remember(context, validHex, themeCtx) {
+            resolveColorScheme(
+                context = context,
+                appearance =
+                    ThemeAppearance(
+                        mode = if (themeCtx.darkTheme) ThemeMode.DARK else ThemeMode.LIGHT,
+                        palette = ThemePalette.CUSTOM,
+                        customHex = validHex,
+                        pureBlackDark = themeCtx.pureBlackDark,
+                    ),
+                systemDark = themeCtx.darkTheme,
+            )
+        }
     MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        shapes = AppShapes,
+        colorScheme = dormScheme,
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
         content = content,
     )
 }

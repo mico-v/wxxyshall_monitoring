@@ -49,4 +49,28 @@ class RequestPacerTest {
         pacer.await()
         assertEquals(listOf(2000L), waits)
     }
+
+    @Test
+    fun burstAllowsImmediateInteractiveBatchWhileCappingSustainedRate() = runTest {
+        var now = 10_000L
+        val waits = mutableListOf<Long>()
+        val pacer =
+            RequestPacer(
+                perMinute = 30,
+                burst = 4,
+                clock = { now },
+                sleep = {
+                    waits += it
+                    now += it
+                },
+            )
+
+        // Initial 4-request interactive batch fires with zero artificial delay
+        repeat(4) { pacer.await() }
+        assertEquals(emptyList<Long>(), waits)
+
+        // 5th back-to-back request is paced at the 2,000 ms sustained interval
+        pacer.await()
+        assertEquals(listOf(2_000L), waits)
+    }
 }

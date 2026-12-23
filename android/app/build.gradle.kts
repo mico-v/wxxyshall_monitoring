@@ -34,11 +34,12 @@ android {
         applicationId = "com.micov.wxxyshall"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        resourceConfigurations += listOf("zh", "zh-rCN", "en")
     }
 
     signingConfigs {
@@ -84,7 +85,16 @@ android {
 
     buildFeatures { compose = true }
 
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes +=
+            setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "/META-INF/androidx/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
+    }
 
     testOptions { unitTests.isReturnDefaultValues = true }
 

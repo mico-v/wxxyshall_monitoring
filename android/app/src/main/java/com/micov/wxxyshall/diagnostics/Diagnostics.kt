@@ -37,9 +37,12 @@ object Diagnostics {
     private val dropped = AtomicLong()
     private val enabledState = MutableStateFlow(false)
     val enabled = enabledState.asStateFlow()
+    private val dataRecordingState = MutableStateFlow(false)
+    val dataRecordingEnabled = dataRecordingState.asStateFlow()
     private val errorState = MutableStateFlow<String?>(null)
     val storageError = errorState.asStateFlow()
     @Volatile private var app: Application? = null
+    @Volatile private var dataExporter: (suspend () -> Map<String, ByteArray>)? = null
     private var startedAt = 0L
     private var resumed = WeakReference<Activity>(null)
     private var frameThread: HandlerThread? = null
@@ -56,11 +59,16 @@ object Diagnostics {
         data class Clear(val done: CompletableDeferred<Unit>) : Command
     }
 
+    fun registerDataExporter(exporter: suspend () -> Map<String, ByteArray>) {
+        dataExporter = exporter
+    }
+
     fun initialize(application: Application) {
         if (app != null) return
         app = application
         startedAt = SystemClock.elapsedRealtime()
         enabledState.value = prefs().getBoolean("enabled", false)
+        dataRecordingState.value = prefs().getBoolean("data_recording_enabled", false)
         scope.launch {
             for (command in commands) {
                 when (command) {
@@ -174,9 +182,26 @@ object Diagnostics {
         prefs().edit().putBoolean("enabled", value).apply()
         enabledState.value = value
         if (value) {
-            event("diagnostics.enabled", mapOf("sample_interval_seconds" to 30))
+            event(
+                "diagnostics.enabled",
+                mapOf(
+                    "sample_interval_seconds" to 30,
+                    "data_recording" to dataRecordingState.value,
+                ),
+            )
             resumed.get()?.let(::startMonitoring)
         }
+    }
+
+    fun setDataRecordingEnabled(value: Boolean) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (dataRecordingState.value == value) return
+        prefs().edit().putBoolean("data_recording_enabled", value).apply()
+        dataRecordingState.value = value
+        if (value && !enabledState.value) {
+            setEnabled(true)
+        }
+        event("diagnostics.data_recording", mapOf("data_recording" to value))
     }
 
     fun screen(name: String) {
@@ -196,6 +221,11 @@ object Diagnostics {
                 }
                 .toString()
         if (commands.trySend(Command.Event(json)).isFailure) dropped.incrementAndGet()
+    }
+
+    fun dataEvent(name: String, fields: Map<String, Any?>) {
+        if (!enabledState.value || !dataRecordingState.value) return
+        event(name, fields)
     }
 
     suspend fun <T> trace(operation: String, block: suspend () -> T): T {
@@ -345,6 +375,12 @@ object Diagnostics {
                         check(old.delete()) { "Cannot remove old diagnostic export" }
                     }
                 }
+            val extraArtifacts =
+                if (dataRecordingState.value) {
+                    runCatching { dataExporter?.invoke().orEmpty() }.getOrDefault(emptyMap())
+                } else {
+                    emptyMap()
+                }
             val file = File.createTempFile("diagnostics-", ".zip", directory)
             try {
                 fileMutex.withLock {
@@ -352,7 +388,7 @@ object Diagnostics {
                         val info =
                             application.packageManager.getPackageInfo(application.packageName, 0)
                         val metadata = buildJsonObject {
-                            put("format_version", 1)
+                            put("format_version", 2)
                             put("exported_at_ms", System.currentTimeMillis())
                             put("app_version", info.versionName)
                             put("package", application.packageName)
@@ -360,6 +396,7 @@ object Diagnostics {
                             put("manufacturer", Build.MANUFACTURER)
                             put("model", Build.MODEL)
                             put("diagnostics_enabled", enabledState.value)
+                            put("data_recording_enabled", dataRecordingState.value)
                             put("queue_dropped", dropped.get())
                             put("storage_error", errorState.value)
                             put(
@@ -368,7 +405,11 @@ object Diagnostics {
                             )
                             put(
                                 "privacy",
-                                "No credentials, account/room/order identifiers, HTTP bodies or URL queries are collected.",
+                                if (dataRecordingState.value) {
+                                    "Anonymized reading series and forecast backtests included by user opt-in. No credentials, account/room/order identifiers, HTTP bodies or URL queries."
+                                } else {
+                                    "No credentials, account/room/order identifiers, HTTP bodies or URL queries are collected."
+                                },
                             )
                         }
                         zip.putNextEntry(ZipEntry("summary.json"))
@@ -383,6 +424,11 @@ object Diagnostics {
                                 log.inputStream().use { it.copyTo(zip) }
                                 zip.closeEntry()
                             }
+                        extraArtifacts.forEach { (entryName, bytes) ->
+                            zip.putNextEntry(ZipEntry(entryName))
+                            zip.write(bytes)
+                            zip.closeEntry()
+                        }
                         zip.putNextEntry(ZipEntry("README.txt"))
                         zip.write(
                             ("wxxyshall Android diagnostics\n" +
@@ -390,6 +436,11 @@ object Diagnostics {
                                     "Frame over-budget counts and histogram p95 bounds are estimates, not official benchmark/jank scores. CPU is per-core equivalent and can exceed 100%.\n" +
                                     "Battery level is environmental context, not attributed app energy consumption.\n" +
                                     "Exception messages are intentionally omitted; stacks contain symbols only.\n" +
+                                    (if (extraArtifacts.isNotEmpty()) {
+                                        "Opt-in data recording is enabled: forecast_evaluation.json and readings_dataset.csv contain anonymized reading series and walk-forward forecast accuracy metrics.\n"
+                                    } else {
+                                        ""
+                                    }) +
                                     "Please describe your test duration, screens/actions, network conditions, notification/background behavior and perceived problems when sharing.\n")
                                 .toByteArray()
                         )

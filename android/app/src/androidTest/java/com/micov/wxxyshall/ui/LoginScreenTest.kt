@@ -30,5 +30,6 @@ class LoginScreenTest {
         composeRule.onNodeWithText("宿舍电费").assertIsDisplayed()
         composeRule.onNodeWithText("学校账号").assertIsDisplayed()
         composeRule.onNodeWithText("学校密码").assertIsDisplayed()
+        composeRule.onNodeWithText("Cookie / 凭证登录").assertIsDisplayed()
     }
 }

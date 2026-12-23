@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
             NotificationStateEntity::class,
             PendingPaymentEntity::class,
         ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -50,6 +50,15 @@ abstract class AppDatabase : RoomDatabase() {
                     // but never attach them to the next account or automatically submit them.
                     db.execSQL(
                         "UPDATE pending_payments SET stage = 'UNKNOWN' WHERE stage IN ('SUBMITTING', 'PREPARED')"
+                    )
+                }
+            }
+
+        val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "ALTER TABLE targets ADD COLUMN colorHex TEXT NOT NULL DEFAULT ''"
                     )
                 }
             }

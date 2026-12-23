@@ -487,8 +487,8 @@ class SchoolChargeClient(
         allowRedirects: Boolean,
     ): HttpResult {
         var request = initial
-        repeat(6) {
-            pacer.await()
+        repeat(6) { hop ->
+            if (hop == 0) pacer.await()
             val response = client.newCall(request).awaitLimited(MAX_CHARGE_RESPONSE_BYTES)
             if (!response.isRedirect) return response
             if (!allowRedirects) {

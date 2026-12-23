@@ -7,12 +7,15 @@ import kotlinx.coroutines.sync.withLock
 
 class RequestPacer(
     perMinute: Int = 30,
+    burst: Int = 1,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val mutex = Mutex()
     @Volatile private var intervalMillis: Long = intervalFor(perMinute)
-    private var lastRequestAt: Long? = null
+    private val maxBurst: Int = burst.coerceIn(1, 16)
+    // Earliest timestamp at which the next request token is available without bursting.
+    private var nextFreeTicketAt: Long? = null
 
     fun setRate(perMinute: Int) {
         intervalMillis = intervalFor(perMinute)
@@ -20,10 +23,16 @@ class RequestPacer(
 
     suspend fun await() {
         mutex.withLock {
+            val interval = intervalMillis
+            val burstWindow = (maxBurst - 1).toLong() * interval
             val now = clock()
-            val waitFor = lastRequestAt?.let { max(0, intervalMillis - (now - it)) } ?: 0L
-            if (waitFor > 0) sleep(waitFor)
-            lastRequestAt = clock()
+            val floor = now - burstWindow
+            val scheduled = nextFreeTicketAt?.let { max(it, floor) } ?: floor
+            val waitFor = max(0L, scheduled - now)
+            if (waitFor > 0L) sleep(waitFor)
+            val afterSleep = clock()
+            val base = nextFreeTicketAt?.let { max(it, afterSleep - burstWindow) } ?: (afterSleep - burstWindow)
+            nextFreeTicketAt = base + interval
         }
     }
 

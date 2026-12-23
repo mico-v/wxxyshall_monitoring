@@ -137,6 +137,59 @@ class Collector(
                         )
                     }
                 }
+                if (
+                    com.micov.wxxyshall.diagnostics.Diagnostics.enabled.value &&
+                        com.micov.wxxyshall.diagnostics.Diagnostics.dataRecordingEnabled.value
+                ) {
+                    runCatching {
+                        val recent =
+                            database
+                                .readingDao()
+                                .exportRows(target.key, (now / 1_000L) - 14L * 86_400L)
+                                .map { it.toDomain() }
+                        val summary =
+                            com.micov.wxxyshall.domain.UsageAnalytics.summarize(
+                                recent,
+                                snapshot.reading.surplusCharge,
+                            )
+                        val candidateRates =
+                            com.micov.wxxyshall.domain.ForecastEvaluator.predictCandidateRates(recent)
+                        val slotIndex = targets.indexOfFirst { it.key == target.key }.coerceAtLeast(0)
+                        val slot =
+                            com.micov.wxxyshall.domain.ForecastEvaluator.anonymizedDormSlot(
+                                slotIndex,
+                                target.key,
+                            )
+                        com.micov.wxxyshall.diagnostics.Diagnostics.dataEvent(
+                            "forecast.reading_recorded",
+                            mapOf(
+                                "dorm_slot" to slot,
+                                "surplus_kwh" to snapshot.reading.surplusCharge,
+                                "total_usage_kwh" to snapshot.reading.totalUsage,
+                                "pred_daily_kwh" to summary.averageDailyKwh,
+                                "time_weighted_daily_kwh" to
+                                    candidateRates[
+                                        com.micov.wxxyshall.domain.ForecastEvaluator
+                                            .MODEL_TIME_WEIGHTED_14D
+                                    ],
+                                "ewma_daily_kwh" to
+                                    candidateRates[
+                                        com.micov.wxxyshall.domain.ForecastEvaluator.MODEL_EWMA_3D5
+                                    ],
+                                "diurnal_daily_kwh" to
+                                    candidateRates[
+                                        com.micov.wxxyshall.domain.ForecastEvaluator.MODEL_DIURNAL_7D
+                                    ],
+                                "est_days_remaining" to summary.estimatedDaysRemaining,
+                                "latest_power_kw" to summary.latestPowerKw,
+                                "day_power_kw" to summary.daytimePowerKw,
+                                "night_power_kw" to summary.nighttimePowerKw,
+                                "threshold_kwh" to target.lowBalanceThreshold,
+                                "poll_minutes" to target.pollIntervalMinutes,
+                            ),
+                        )
+                    }
+                }
                 success++
             } catch (error: CancellationException) {
                 throw error

@@ -26,6 +26,7 @@ fun TargetEntity.toDomain(): Target =
         lowBalanceThreshold = lowBalanceThreshold,
         nextDueAt = nextDueAt,
         createdAt = createdAt,
+        colorHex = com.micov.wxxyshall.domain.normalizeHexColor(colorHex).orEmpty(),
     )
 
 fun Target.toEntity(): TargetEntity =
@@ -43,6 +44,7 @@ fun Target.toEntity(): TargetEntity =
         lowBalanceThreshold = lowBalanceThreshold,
         nextDueAt = nextDueAt,
         createdAt = createdAt,
+        colorHex = com.micov.wxxyshall.domain.normalizeHexColor(colorHex).orEmpty(),
     )
 
 fun ReadingEntity.toDomain(): Reading {

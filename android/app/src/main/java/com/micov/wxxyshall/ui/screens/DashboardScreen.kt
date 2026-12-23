@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -173,6 +174,7 @@ fun DashboardScreen(
     val recentDailyTotal = energyStats.first
     val highUsageDays = energyStats.third
 
+    com.micov.wxxyshall.ui.theme.DormThemeOverride(selected?.colorHex) {
     Scaffold(
         topBar = {
             PageTopBar(
@@ -473,6 +475,7 @@ fun DashboardScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -491,9 +494,25 @@ private fun RoomSwitcher(
                 latest[target.key]?.surplusCharge?.let {
                     it <= target.lowBalanceThreshold
                 } == true
+            val dormHex = com.micov.wxxyshall.domain.normalizeHexColor(target.colorHex)
             AppFilterChip(
                 selected = target.key == selected?.key,
                 onClick = { onSelect(target) },
+                leadingIcon =
+                    dormHex?.let { hex ->
+                        {
+                            Box(
+                                modifier =
+                                    Modifier.size(10.dp)
+                                        .background(
+                                            androidx.compose.ui.graphics.Color(
+                                                0xFF000000L or hex.toLong(16)
+                                            ),
+                                            androidx.compose.foundation.shape.CircleShape,
+                                        )
+                            )
+                        }
+                    },
                 label = {
                     Text(
                         text = if (low) "${target.label} · 偏低" else target.label,

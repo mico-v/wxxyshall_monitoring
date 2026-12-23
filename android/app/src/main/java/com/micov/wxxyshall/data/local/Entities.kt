@@ -20,6 +20,7 @@ data class TargetEntity(
     val lowBalanceThreshold: Double,
     val nextDueAt: Long,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "''") val colorHex: String = "",
 )
 
 @Entity(

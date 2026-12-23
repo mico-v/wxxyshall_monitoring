@@ -24,9 +24,20 @@ import kotlinx.serialization.json.Json
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val json = Json { ignoreUnknownKeys = true }
+    val sharedHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
     val database: AppDatabase by lazy {
         Room.databaseBuilder(appContext, AppDatabase::class.java, "wxxyshall.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .build()
     }
     val sessionStore by lazy { SecureSessionStore(appContext) }
@@ -44,10 +55,22 @@ class AppContainer(context: Context) {
     val targetRepository by lazy { TargetRepository(database.targetDao()) }
     val readingRepository by lazy { ReadingRepository(database.readingDao(), json) }
     val pendingPaymentRepository by lazy { PendingPaymentRepository(database.pendingPaymentDao()) }
-    private val pacer by lazy { RequestPacer() }
+    private val chargePacer by lazy { RequestPacer(perMinute = 30, burst = 3) }
+    private val cardPacer by lazy { RequestPacer(perMinute = 30, burst = 4) }
     private val notifications by lazy { NotificationCoordinator(appContext) }
     private val authAlertStore by lazy { AuthAlertStore(appContext) }
-    val loginClient by lazy { SchoolLoginClient(DEFAULT_BASE_URL, pacer = pacer) }
+    val loginClient by lazy {
+        SchoolLoginClient(
+            DEFAULT_BASE_URL,
+            client =
+                sharedHttpClient
+                    .newBuilder()
+                    .cookieJar(com.micov.wxxyshall.data.remote.MemoryCookieJar())
+                    .build(),
+            json = json,
+            pacer = chargePacer,
+        )
+    }
     val scheduler by lazy { CollectionScheduler(appContext) }
     private val chargeClients = mutableMapOf<String, SchoolChargeClient>()
     private val cardClients = mutableMapOf<String, SchoolCardClient>()
@@ -80,7 +103,12 @@ class AppContainer(context: Context) {
                 SchoolChargeClient(
                     baseUrl = DEFAULT_BASE_URL,
                     token = session.accessToken,
-                    pacer = pacer,
+                    pacer = chargePacer,
+                    client =
+                        sharedHttpClient
+                            .newBuilder()
+                            .cookieJar(com.micov.wxxyshall.data.remote.MemoryCookieJar())
+                            .build(),
                     json = json,
                 )
             }
@@ -92,7 +120,13 @@ class AppContainer(context: Context) {
                 SchoolCardClient(
                     baseUrl = DEFAULT_BASE_URL,
                     token = session.accessToken,
-                    pacer = pacer,
+                    pacer = cardPacer,
+                    client =
+                        sharedHttpClient
+                            .newBuilder()
+                            .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                            .callTimeout(35, java.util.concurrent.TimeUnit.SECONDS)
+                            .build(),
                     json = json,
                 )
             }

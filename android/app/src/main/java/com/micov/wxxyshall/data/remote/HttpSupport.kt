@@ -101,7 +101,7 @@ internal suspend fun Call.awaitLimited(maxBytes: Int): HttpResult {
     try {
         return awaitLimitedRaw(maxBytes).also {
             status = it.code
-            bytes = it.body.toByteArray(Charsets.UTF_8).size
+            bytes = utf8ByteLength(it.body)
             if (!it.isSuccessful && !it.isRedirect) outcome = "http_error"
         }
     } catch (error: kotlinx.coroutines.CancellationException) {
@@ -126,4 +126,25 @@ internal suspend fun Call.awaitLimited(maxBytes: Int): HttpResult {
             ),
         )
     }
+}
+
+/** Computes exact UTF-8 byte length without allocating a second copy of large JSON bodies. */
+internal fun utf8ByteLength(text: String): Int {
+    var count = 0
+    var i = 0
+    val len = text.length
+    while (i < len) {
+        val c = text[i].code
+        when {
+            c <= 0x7F -> count += 1
+            c <= 0x7FF -> count += 2
+            Character.isHighSurrogate(text[i]) && i + 1 < len && Character.isLowSurrogate(text[i + 1]) -> {
+                count += 4
+                i++
+            }
+            else -> count += 3
+        }
+        i++
+    }
+    return count
 }

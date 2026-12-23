@@ -26,6 +26,7 @@ object DormWidgetAppearance {
 
     private const val KEY_STATUS_ROLE_PREFIX = "status_role_"
     private const val KEY_VALUE_ROLE_PREFIX = "value_role_"
+    private const val KEY_DORM_HEX_PREFIX = "dorm_hex_"
 
     data class Swatch(val foreground: Int, val container: Int)
 
@@ -144,11 +145,42 @@ object DormWidgetAppearance {
             .apply()
     }
 
+    fun setDormColorOverride(context: Context, widgetId: Int, colorHex: String?) {
+        val valid = com.micov.wxxyshall.domain.normalizeHexColor(colorHex).orEmpty()
+        context.getSharedPreferences(DormWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DORM_HEX_PREFIX + widgetId, valid)
+            .apply()
+    }
+
+    fun resolveWidgetAppearance(
+        context: Context,
+        widgetId: Int,
+        baseAppearance: ThemeAppearance = AppSettingsStore.readAppearance(context),
+        explicitDormHex: String? = null,
+    ): ThemeAppearance {
+        val storedHex =
+            explicitDormHex
+                ?: context
+                    .getSharedPreferences(DormWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_DORM_HEX_PREFIX + widgetId, null)
+        val validDormHex = com.micov.wxxyshall.domain.normalizeHexColor(storedHex)
+        return if (validDormHex != null) {
+            baseAppearance.copy(
+                palette = com.micov.wxxyshall.domain.ThemePalette.CUSTOM,
+                customHex = validDormHex,
+            )
+        } else {
+            baseAppearance
+        }
+    }
+
     fun forgetWidget(context: Context, widgetId: Int) {
         context.getSharedPreferences(DormWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_STATUS_ROLE_PREFIX + widgetId)
             .remove(KEY_VALUE_ROLE_PREFIX + widgetId)
+            .remove(KEY_DORM_HEX_PREFIX + widgetId)
             .remove(DormWidgetProvider.PREF_TARGET_KEY_PREFIX + widgetId)
             .apply()
     }
@@ -157,7 +189,7 @@ object DormWidgetAppearance {
         context: Context,
         views: RemoteViews,
         widgetId: Int,
-        appearance: ThemeAppearance = AppSettingsStore.readAppearance(context),
+        appearance: ThemeAppearance = resolveWidgetAppearance(context, widgetId),
     ) {
         val prefs =
             context.getSharedPreferences(DormWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
@@ -177,9 +209,15 @@ object DormWidgetAppearance {
         val manager = AppWidgetManager.getInstance(appContext)
         val ids =
             manager.getAppWidgetIds(ComponentName(appContext, DormWidgetProvider::class.java))
+        val globalAppearance = AppSettingsStore.readAppearance(appContext)
         for (id in ids) {
             val patch = RemoteViews(appContext.packageName, R.layout.widget_dorm_balance)
-            recolor(appContext, patch, id)
+            recolor(
+                appContext,
+                patch,
+                id,
+                resolveWidgetAppearance(appContext, id, globalAppearance),
+            )
             manager.partiallyUpdateAppWidget(id, patch)
         }
     }

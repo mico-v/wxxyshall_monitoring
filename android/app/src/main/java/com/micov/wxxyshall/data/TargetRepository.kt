@@ -42,6 +42,7 @@ class TargetRepository(private val dao: TargetDao) {
                 lowBalanceThreshold = draft.lowBalanceThreshold.coerceAtLeast(0.0),
                 nextDueAt = 0,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                colorHex = com.micov.wxxyshall.domain.normalizeHexColor(draft.colorHex).orEmpty(),
             )
         dao.upsert(target.toEntity())
         return target

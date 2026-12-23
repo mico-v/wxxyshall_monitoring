@@ -149,14 +149,17 @@ object DormWidgetUpdater {
         val targetsByKey = targets.associateBy { it.key }
         val readingsCache = mutableMapOf<String, Pair<Reading?, Double?>>()
 
+        val globalAppearance = com.micov.wxxyshall.data.AppSettingsStore.readAppearance(app)
         for (widgetId in widgetIds) {
             val preferredKey = boundTargetKey(app, widgetId)
             val target = targetsByKey[preferredKey] ?: targets.firstOrNull()
             if (target == null) {
-                val views = buildEmptyViews(app, widgetId)
+                DormWidgetAppearance.setDormColorOverride(app, widgetId, null)
+                val views = buildEmptyViews(app, widgetId, globalAppearance)
                 manager.updateAppWidget(widgetId, views)
                 continue
             }
+            DormWidgetAppearance.setDormColorOverride(app, widgetId, target.colorHex)
             val (latest, daysLeft) =
                 readingsCache.getOrPut(target.key) {
                     val latestReading = container.readingRepository.latest(target.key)
@@ -166,7 +169,22 @@ object DormWidgetUpdater {
                     val summary = UsageAnalytics.summarize(recent, latestReading?.surplusCharge)
                     latestReading to summary.estimatedDaysRemaining
                 }
-            val views = buildRoomViews(app, widgetId, target, latest, daysLeft)
+            val effectiveAppearance =
+                DormWidgetAppearance.resolveWidgetAppearance(
+                    app,
+                    widgetId,
+                    globalAppearance,
+                    target.colorHex,
+                )
+            val views =
+                buildRoomViews(
+                    context = app,
+                    widgetId = widgetId,
+                    target = target,
+                    latest = latest,
+                    estimatedDaysLeft = daysLeft,
+                    appearance = effectiveAppearance,
+                )
             manager.updateAppWidget(widgetId, views)
         }
     }

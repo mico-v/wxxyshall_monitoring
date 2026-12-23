@@ -196,6 +196,7 @@ data class Target(
     val lowBalanceThreshold: Double = DEFAULT_LOW_BALANCE_THRESHOLD,
     val nextDueAt: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    val colorHex: String = "",
 ) {
     companion object {
         fun key(campus: String, building: String, room: String): String = "$campus|$building|$room"
@@ -211,6 +212,7 @@ data class TargetDraft(
     val notifyMode: NotificationMode = NotificationMode.ALERT,
     val notifyTime: String = DEFAULT_DAILY_NOTIFY_TIME,
     val lowBalanceThreshold: Double = DEFAULT_LOW_BALANCE_THRESHOLD,
+    val colorHex: String = "",
 )
 
 enum class SchoolErrorKind {

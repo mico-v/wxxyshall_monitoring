@@ -15,6 +15,7 @@ fun MainTabPager(
     HorizontalPager(
         state = state,
         modifier = modifier,
+        beyondViewportPageCount = 0,
         key = { it },
     ) { page ->
         content(page)

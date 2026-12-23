@@ -12,6 +12,7 @@ import com.micov.wxxyshall.data.cache.CampusCardSnapshot
 import com.micov.wxxyshall.data.cache.SchoolDisplaySnapshot
 import com.micov.wxxyshall.data.cache.SchoolOptionKeys
 import com.micov.wxxyshall.data.cache.mergeSchoolOrders
+import com.micov.wxxyshall.data.local.toDomain
 import com.micov.wxxyshall.domain.CampusCardMonthlySummary
 import com.micov.wxxyshall.domain.CampusCardOverview
 import com.micov.wxxyshall.domain.CampusCardTransactionPage
@@ -257,6 +258,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loginWithCredential(rawCredential: String, fallbackSno: String = "") {
+        if (_loginBusy.value) return
+        viewModelScope.launch {
+            _loginBusy.value = true
+            _message.value = null
+            try {
+                val parsed =
+                    com.micov.wxxyshall.domain.SessionCodec.parse(
+                        rawInput = rawCredential,
+                        fallbackSno = fallbackSno,
+                    )
+                var verifiedOnline = false
+                withContext(Dispatchers.IO) {
+                    com.micov.wxxyshall.diagnostics.Diagnostics.trace("session.import") {
+                        try {
+                            container.cardClient(parsed).queryCard()
+                            verifiedOnline = true
+                        } catch (error: SchoolException) {
+                            if (error.kind == com.micov.wxxyshall.domain.SchoolErrorKind.AUTH) {
+                                container.forgetChargeSession(parsed)
+                                throw SchoolException(
+                                    com.micov.wxxyshall.domain.SchoolErrorKind.AUTH,
+                                    "该 Cookie / 登录凭证已失效，请重新从服务端或网页获取",
+                                    error,
+                                )
+                            }
+                            // Allow saving non-expired credentials when campus network is temporarily unreachable.
+                        }
+                    }
+                }
+                explicitLogout = false
+                container.clearChargeSessions()
+                container.sessionStore.save(parsed)
+                _loginRequired.value = false
+                _message.value =
+                    if (verifiedOnline) {
+                        "Cookie / 登录凭证校验通过，已同步会话（不会挤掉原 Web 服务端登录态）"
+                    } else {
+                        "已导入登录凭证（当前网络暂不可达，待联网后自动校验采集）"
+                    }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: IllegalArgumentException) {
+                _message.value = error.message ?: "凭证格式无效"
+            } catch (error: SchoolException) {
+                _message.value = error.message
+            } catch (error: Exception) {
+                _message.value = error.message ?: "导入登录凭证失败"
+            } finally {
+                _loginBusy.value = false
+            }
+        }
+    }
+
     fun logout() {
         com.micov.wxxyshall.diagnostics.Diagnostics.event("session.logout")
         viewModelScope.launch {
@@ -339,6 +394,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun loadLatestReadingDetail(targetKey: String): Reading? =
         withContext(Dispatchers.IO) { container.readingRepository.latest(targetKey) }
+
+    suspend fun loadForecastBacktests(): List<Pair<Target, com.micov.wxxyshall.domain.DormForecastBacktest>> =
+        withContext(Dispatchers.IO) {
+            val allTargets = container.targetRepository.all()
+            val cutoffEpoch = (System.currentTimeMillis() / 1_000L) - 90L * 86_400L
+            allTargets.mapIndexed { index, target ->
+                val rows =
+                    container.database
+                        .readingDao()
+                        .exportRows(target.key, cutoffEpoch)
+                        .map { it.toDomain() }
+                val slot =
+                    com.micov.wxxyshall.domain.ForecastEvaluator.anonymizedDormSlot(
+                        index,
+                        target.key,
+                    )
+                target to
+                    com.micov.wxxyshall.domain.ForecastEvaluator.evaluateDorm(
+                        slot,
+                        target,
+                        rows,
+                    )
+            }
+        }
 
     suspend fun exportReadingsCsv(targetKey: String, days: Int): java.io.File =
         withContext(Dispatchers.IO) {

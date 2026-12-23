@@ -1,3 +1,2 @@
 -keepattributes Signature,*Annotation*,SourceFile,LineNumberTable
--keepclassmembers class kotlinx.serialization.json.** { *; }
 -keepclassmembers class **$$serializer { *; }

@@ -40,4 +40,18 @@ class HttpSupportTest {
         job.cancelAndJoin()
         assertTrue(job.isCancelled)
     }
+
+    @Test
+    fun utf8ByteLengthMatchesStandardEncodingForAsciiChineseAndEmoji() {
+        val samples =
+            listOf(
+                "",
+                "{\"code\":200,\"status\":\"ok\"}",
+                "石湖校区·6号楼302宿舍电费余额42.80kWh",
+                " emoji ⚡🔋💳 mix 混合 ",
+            )
+        for (sample in samples) {
+            assertEquals(sample.toByteArray(Charsets.UTF_8).size, utf8ByteLength(sample))
+        }
+    }
 }

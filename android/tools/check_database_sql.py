@@ -32,15 +32,16 @@ def query(method):
 
 with sqlite3.connect(":memory:") as db, sqlite3.connect(":memory:") as fresh:
     create(db, 1)
-    create(fresh, 2)
+    create(fresh, 3)
     db.execute("INSERT INTO targets VALUES ('A|B|C',409,34,'A','B','C','Test',15,'alert','08:00',10,0,1)")
     db.execute("INSERT INTO pending_payments VALUES ('legacy','A|B|C','Test',10,1,'Card','CARDTSM',0,0,'SUBMITTING',0,1)")
     migration = (JAVA / "data/local/AppDatabase.kt").read_text()
     for sql in re.findall(r'db\.execSQL\(\s*"([^"]+)"\s*\)', migration):
         db.execute(sql)
-    for entity in schema(2)["entities"]:
+    for entity in schema(3)["entities"]:
         name = entity["tableName"]
         assert sorted(row[1:] for row in db.execute(f"PRAGMA table_info('{name}')")) == sorted(row[1:] for row in fresh.execute(f"PRAGMA table_info('{name}')")), name
+    assert db.execute("SELECT colorHex FROM targets WHERE key='A|B|C'").fetchone() == ("",)
     assert db.execute("SELECT ownerAccount,stage FROM pending_payments").fetchone() == ("", "UNKNOWN")
     assert db.execute(query("forAccount"), {"account": "another-account"}).fetchall() == []
     db.executemany("INSERT INTO readings VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
@@ -66,4 +67,4 @@ with sqlite3.connect(":memory:") as db, sqlite3.connect(":memory:") as fresh:
         row_id, epoch = batch[-1][0], batch[-1][6]
     assert len(exported) == 10006 and exported[-1][0] == 10006
     assert db.execute("SELECT COUNT(*) FROM targets").fetchone()[0] == 1
-print("PASS: v1→v2 schema equivalence, legacy ownership isolation, >10000 rows, bounded chart, same-second latest, complete keyset export")
+print("PASS: v1→v2→v3 schema equivalence, legacy ownership isolation, >10000 rows, bounded chart, same-second latest, complete keyset export")

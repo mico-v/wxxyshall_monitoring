@@ -190,8 +190,8 @@ class SchoolLoginClient(
 
     private suspend fun execute(initial: Request): HttpResult {
         var request = initial
-        repeat(5) {
-            pacer.await()
+        repeat(5) { hop ->
+            if (hop == 0) pacer.await()
             val response =
                 try {
                     client.newCall(request).awaitLimited(MAX_RESPONSE_BYTES)
