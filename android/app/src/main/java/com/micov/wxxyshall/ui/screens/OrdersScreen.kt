@@ -112,7 +112,7 @@ fun OrdersScreen(
                         when {
                             state.loading -> "正在校验学校订单"
                             state.loadedAt != null ->
-                                "缓存于 ${formatDateTime(state.loadedAt!! / 1_000)} · 下拉刷新保留已有记录"
+                                "缓存于 ${formatDateTime(state.loadedAt!! / 1_000)} · 点击右上角可刷新"
                             else -> "校园卡电费订单与异步到账记录"
                         },
                     actions = {
@@ -214,18 +214,6 @@ fun OrdersScreen(
                             selectedKey = roomKey,
                             onSelected = { roomKey = it },
                         )
-                        Spacer(Modifier.weight(1f))
-                        state.loadedAt?.let { loadedAt ->
-                            Text(
-                                text =
-                                    "缓存 ${formatDateTime(loadedAt / 1_000)}" +
-                                        if (state.loading) " · 更新中" else "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

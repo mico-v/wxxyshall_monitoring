@@ -44,25 +44,40 @@ internal class FrameMonitor(private val window: Window, handler: Handler) {
     }
 
     fun snapshot(): Map<String, Any?> =
+        synchronized(lock) { buildSnapshotLocked() }
+
+    fun snapshotAndReset(): Map<String, Any?> =
         synchronized(lock) {
-            var accumulated = 0L
-            val p95Index =
-                histogram.indices.firstOrNull {
-                    accumulated += histogram[it]
-                    accumulated >= kotlin.math.ceil(count * 0.95).toLong().coerceAtLeast(1)
-                }
-            mapOf(
-                "frames" to count,
-                "over_budget_frames" to overBudget,
-                "frozen_frames" to frozen,
-                "max_frame_ms" to maxNanos / 1_000_000.0,
-                "mean_frame_ms" to if (count == 0L) 0.0 else totalNanos / count / 1_000_000.0,
-                "p95_frame_ms_upper_bound" to
-                    p95Index?.let { boundsMs[it].takeUnless { n -> n == Long.MAX_VALUE } },
-                "frame_callbacks_dropped" to callbacksDropped,
-                "frame_budget_ms" to budgetNanos / 1_000_000.0,
-            )
+            val snap = buildSnapshotLocked()
+            count = 0L
+            overBudget = 0L
+            frozen = 0L
+            totalNanos = 0L
+            maxNanos = 0L
+            callbacksDropped = 0L
+            histogram.fill(0L)
+            snap
         }
+
+    private fun buildSnapshotLocked(): Map<String, Any?> {
+        var accumulated = 0L
+        val p95Index =
+            histogram.indices.firstOrNull {
+                accumulated += histogram[it]
+                accumulated >= kotlin.math.ceil(count * 0.95).toLong().coerceAtLeast(1)
+            }
+        return mapOf(
+            "frames" to count,
+            "over_budget_frames" to overBudget,
+            "frozen_frames" to frozen,
+            "max_frame_ms" to maxNanos / 1_000_000.0,
+            "mean_frame_ms" to if (count == 0L) 0.0 else totalNanos / count / 1_000_000.0,
+            "p95_frame_ms_upper_bound" to
+                p95Index?.let { boundsMs[it].takeUnless { n -> n == Long.MAX_VALUE } },
+            "frame_callbacks_dropped" to callbacksDropped,
+            "frame_budget_ms" to budgetNanos / 1_000_000.0,
+        )
+    }
 
     fun close() {
         window.removeOnFrameMetricsAvailableListener(listener)

@@ -159,7 +159,7 @@ class GitHubReleaseUpdater(
     private val client: OkHttpClient = defaultClient(),
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
-    suspend fun fetchLatest(userAgentVersion: String = "0.6.1"): ReleaseUpdateInfo? =
+    suspend fun fetchLatest(userAgentVersion: String = "0.7.0"): ReleaseUpdateInfo? =
         withContext(Dispatchers.IO) {
             val request =
                 Request.Builder()
@@ -292,7 +292,7 @@ class GitHubReleaseUpdater(
     suspend fun downloadVerifiedApk(
         release: ReleaseUpdateInfo,
         cacheDir: File,
-        userAgentVersion: String = "0.6.1",
+        userAgentVersion: String = "0.7.0",
         onProgress: (Int) -> Unit = {},
     ): File =
         withContext(Dispatchers.IO) {

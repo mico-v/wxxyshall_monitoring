@@ -96,7 +96,7 @@ fun ExportSessionDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "导出登录 Cookie / 凭证",
+                    text = "导出登录凭证",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -233,7 +233,7 @@ fun ImportSessionDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "导入登录 Cookie / token.json",
+                        text = "导入登录凭证",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.semantics { heading() },
                     )
@@ -244,7 +244,7 @@ fun ImportSessionDialog(
                             if (clip.isNotEmpty()) rawText = clip
                         },
                     ) {
-                        Text("粘贴剪贴板")
+                        Text("粘贴", maxLines = 1, softWrap = false)
                     }
                 }
                 Text(
@@ -282,7 +282,7 @@ fun ImportSessionDialog(
                             enabled = !busy,
                             modifier = mod,
                         ) {
-                            Text("取消")
+                            Text("取消", maxLines = 1, softWrap = false)
                         }
                     },
                     primary = { mod ->
@@ -296,7 +296,11 @@ fun ImportSessionDialog(
                             enabled = !busy && rawText.isNotBlank(),
                             modifier = mod,
                         ) {
-                            Text(if (busy) "校验中…" else "导入并切换会话")
+                            Text(
+                                text = if (busy) "校验中…" else "导入登录",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     },
                 )

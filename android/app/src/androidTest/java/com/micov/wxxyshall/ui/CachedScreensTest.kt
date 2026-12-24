@@ -85,18 +85,27 @@ class CachedScreensTest {
     }
 
     @Test
-    fun settingsShowAccountFirstNavigateIntoSubScreensAndKeepAboutOnlyAtBottom() {
+    fun settingsListNavigatesIntoDeduplicatedSubScreensAndKeepsAboutOnlyAtBottom() {
         rule.setContent {
             val vm: AppViewModel = viewModel()
             WxxyshallTheme { SettingsScreen(vm) }
         }
-        val accountTop = rule.onNodeWithText("学校账号").fetchSemanticsNode().boundsInRoot.top
-        val appearanceTop = rule.onNodeWithText("外观").fetchSemanticsNode().boundsInRoot.top
-        assertTrue("Account must be above settings list", accountTop < appearanceTop)
+        rule.onNodeWithText("账号").assertIsDisplayed()
+        rule.onNodeWithText("外观").assertIsDisplayed()
+        rule.onNodeWithText("配置").assertIsDisplayed()
+        rule.onNodeWithText("安全").assertIsDisplayed()
+        rule.onNodeWithText("调试").assertIsDisplayed()
         rule.onNode(hasScrollToIndexAction()).performScrollToKey("about-entry")
         rule.onNodeWithText("关于与项目信息").assertIsDisplayed()
 
         rule.onNode(hasScrollToIndexAction()).performScrollToKey("settings-sections")
+        rule.onNodeWithText("账号").performClick()
+        rule.onNodeWithText("已保存账号").assertIsDisplayed()
+        rule.onNodeWithText("密码登录").assertIsDisplayed()
+        rule.onNodeWithText("导入凭证").assertIsDisplayed()
+        rule.onNodeWithText("关于与项目信息").assertDoesNotExist()
+        rule.onNodeWithContentDescription("返回").performClick()
+
         rule.onNodeWithText("外观").performClick()
         rule.onNodeWithText("纯黑深色背景（OLED）").assertIsDisplayed()
         rule.onNodeWithText("主题配色").assertIsDisplayed()
@@ -104,14 +113,16 @@ class CachedScreensTest {
         rule.onNodeWithContentDescription("返回").performClick()
 
         rule.onNodeWithText("配置").performClick()
-        rule.onNodeWithText("最近读数").assertIsDisplayed()
+        rule.onNodeWithText("每日消耗列表").assertIsDisplayed()
+        rule.onNodeWithText("多宿舍首页布局").assertIsDisplayed()
         rule.onNodeWithText("桌面小组件").assertIsDisplayed()
         rule.onNodeWithText("关于与项目信息").assertDoesNotExist()
         rule.onNodeWithContentDescription("返回").performClick()
 
         rule.onNodeWithText("安全").performClick()
         rule.onNodeWithText("充值身份验证").assertIsDisplayed()
-        rule.onNodeWithText("导出当前登录 Cookie").assertIsDisplayed()
+        rule.onNodeWithText("导入凭证").assertDoesNotExist()
+        rule.onNodeWithText("导出凭证").assertDoesNotExist()
         rule.onNodeWithText("关于与项目信息").assertDoesNotExist()
         rule.onNodeWithContentDescription("返回").performClick()
 

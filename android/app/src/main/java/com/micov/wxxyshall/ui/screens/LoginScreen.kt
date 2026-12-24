@@ -195,13 +195,13 @@ internal fun LoginContent(
                             selected = loginMode == 0,
                             onClick = { loginMode = 0 },
                             enabled = !busy,
-                            label = { Text("账号密码登录") },
+                            label = { Text("密码登录", maxLines = 1, softWrap = false) },
                         )
                         AppFilterChip(
                             selected = loginMode == 1,
                             onClick = { loginMode = 1 },
                             enabled = !busy,
-                            label = { Text("Cookie / 凭证登录") },
+                            label = { Text("凭证登录", maxLines = 1, softWrap = false) },
                         )
                     }
                     Spacer(Modifier.height(12.dp))
@@ -319,7 +319,11 @@ internal fun LoginContent(
                             enabled = canSubmitCredential,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) {
-                            Text(if (busy) "正在校验凭证…" else "导入 Cookie 并登录")
+                            Text(
+                                text = if (busy) "正在校验凭证…" else "导入凭证并登录",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
 
@@ -328,7 +332,7 @@ internal fun LoginContent(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     ) {
-                        Text("离线查看本机历史")
+                        Text("离线查看本机历史", maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -337,16 +341,11 @@ internal fun LoginContent(
                         if (loginMode == 1) {
                             "直接复用 Web 服务端已有 Cookie / token.json 登录，可与服务端共享同一有效会话，不会挤掉服务端在线状态。"
                         } else {
-                            "学校对同一账号只保留一个设备会话。使用账号密码重新登录会使其他设备或服务器上的旧会话失效；如需共存请切换到“Cookie / 凭证登录”。"
+                            "学校对同一账号只保留一个设备会话。使用账号密码重新登录会使其他设备或服务器上的旧会话失效；如需共存请切换到“凭证登录”。"
                         },
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     action = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                )
-                Text(
-                    text = "登录密码与导入原文不会明文落盘。学校 token 使用 Android Keystore AES-GCM 加密保存，并可在设置中随时导出。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

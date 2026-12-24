@@ -4,7 +4,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.ceil
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 
 data class UsageInterval(
     val startEpoch: Long,
@@ -22,6 +25,7 @@ data class DailyUsage(
     val averagePowerKw: Double?,
     val intervals: Int,
     val samples: Int,
+    val coveredSeconds: Long = 0L,
 )
 
 data class UsageSummary(
@@ -68,10 +72,20 @@ data class UsageSummary(
 
 object UsageAnalytics {
     private const val MIN_INTERVAL_SECONDS = 300L
-    private const val MAX_INTERVAL_SECONDS = 86_400L
+    internal const val MAX_POWER_INTERVAL_SECONDS = 86_400L
+    internal const val MAX_ENERGY_INTERVAL_SECONDS = 7L * 86_400L
     private const val FORECAST_WINDOW_DAYS = 14
+    private const val FORECAST_WINDOW_SECONDS = FORECAST_WINDOW_DAYS * 86_400L
+    private const val EWMA_HALF_LIFE_SECONDS = 3.5 * 86_400.0
     private const val RECENT_EXTREMA_WINDOW_DAYS = 30
     private const val RECHARGE_EPSILON_KWH = 0.01
+
+    private class DayAccumulator(
+        var consumed: Double = 0.0,
+        var recharged: Double = 0.0,
+        var coveredSeconds: Long = 0L,
+        var intervals: Int = 0,
+    )
 
     fun summarize(
         readings: List<Reading>,
@@ -83,54 +97,98 @@ object UsageAnalytics {
         val ordered =
             if (isOrdered(readings)) readings
             else readings.sortedWith(compareBy<Reading>({ it.epoch }, { it.id }))
-        val intervals =
-            ArrayList<UsageInterval>(max(0, ordered.size - 1)).apply {
-                for (i in 1 until ordered.size) {
-                    buildInterval(ordered[i - 1], ordered[i])?.let(::add)
+        val intervals = ArrayList<UsageInterval>(max(0, ordered.size - 1))
+        var anchor = ordered[0]
+        for (i in 1 until ordered.size) {
+            val current = ordered[i]
+            val elapsed = current.epoch - anchor.epoch
+            if (elapsed < MIN_INTERVAL_SECONDS) {
+                val anchorTotal = anchor.totalUsage
+                val currentTotal = current.totalUsage
+                if (anchorTotal != null && currentTotal != null && currentTotal < anchorTotal) {
+                    anchor = current
                 }
+                continue
             }
+            buildInterval(anchor, current)?.let(intervals::add)
+            anchor = current
+        }
 
-        // O(N) grouping instead of filtering all intervals for each calendar day.
-        val intervalsByDay = HashMap<LocalDate, MutableList<UsageInterval>>()
+        // Prorate multi-hour and multi-day intervals across local midnight boundaries.
+        val dayAccumulators = HashMap<LocalDate, DayAccumulator>()
         for (interval in intervals) {
-            val day = Instant.ofEpochSecond(interval.endEpoch).atZone(zoneId).toLocalDate()
-            intervalsByDay.getOrPut(day) { ArrayList() }.add(interval)
+            val span = interval.endEpoch - interval.startEpoch
+            if (span <= 0L) continue
+            if (interval.rechargeKwh > RECHARGE_EPSILON_KWH) {
+                val endDay = Instant.ofEpochSecond(interval.endEpoch).atZone(zoneId).toLocalDate()
+                dayAccumulators.getOrPut(endDay) { DayAccumulator() }.recharged +=
+                    interval.rechargeKwh
+            }
+            var day = Instant.ofEpochSecond(interval.startEpoch).atZone(zoneId).toLocalDate()
+            val lastDay =
+                Instant.ofEpochSecond(interval.endEpoch - 1L).atZone(zoneId).toLocalDate()
+            while (!day.isAfter(lastDay)) {
+                val dayStart = day.atStartOfDay(zoneId).toEpochSecond()
+                val dayEnd = day.plusDays(1).atStartOfDay(zoneId).toEpochSecond()
+                val overlap = min(interval.endEpoch, dayEnd) - max(interval.startEpoch, dayStart)
+                if (overlap > 0L) {
+                    val acc = dayAccumulators.getOrPut(day) { DayAccumulator() }
+                    acc.consumed += interval.consumptionKwh * (overlap.toDouble() / span.toDouble())
+                    acc.coveredSeconds += overlap
+                    acc.intervals++
+                }
+                day = day.plusDays(1)
+            }
         }
 
         val rowsByDay =
             ordered.groupBy { Instant.ofEpochSecond(it.epoch).atZone(zoneId).toLocalDate() }
+        val allDays = sortedSetOf<LocalDate>().apply {
+            addAll(dayAccumulators.keys)
+            addAll(rowsByDay.keys)
+        }
         val daily =
-            rowsByDay
-                .toSortedMap()
-                .map { (day, rows) ->
-                    val dayIntervals = intervalsByDay[day].orEmpty()
-                    var consumed = 0.0
-                    var recharged = 0.0
-                    var elapsed = 0L
-                    for (interval in dayIntervals) {
-                        consumed += interval.consumptionKwh
-                        recharged += interval.rechargeKwh
-                        elapsed += interval.endEpoch - interval.startEpoch
-                    }
-                    DailyUsage(
-                        day = day,
-                        consumptionKwh = consumed,
-                        rechargeKwh = recharged,
-                        endBalance = rows.lastOrNull()?.surplusCharge,
-                        averagePowerKw =
-                            if (elapsed > 0L) consumed * 3_600.0 / elapsed else null,
-                        intervals = dayIntervals.size,
-                        samples = rows.size,
-                    )
-                }
+            allDays.map { day ->
+                val acc = dayAccumulators[day]
+                val rows = rowsByDay[day].orEmpty()
+                val covered = acc?.coveredSeconds ?: 0L
+                val consumed = acc?.consumed ?: 0.0
+                DailyUsage(
+                    day = day,
+                    consumptionKwh = consumed,
+                    rechargeKwh = acc?.recharged ?: 0.0,
+                    endBalance = rows.lastOrNull()?.surplusCharge,
+                    averagePowerKw = if (covered > 0L) consumed * 3_600.0 / covered else null,
+                    intervals = acc?.intervals ?: 0,
+                    samples = rows.size,
+                    coveredSeconds = covered,
+                )
+            }
 
         val latest = ordered.last()
         val latestDate = Instant.ofEpochSecond(latest.epoch).atZone(zoneId).toLocalDate()
         val yesterdayDate = latestDate.minusDays(1)
-        val recentWindowDaily = daily.takeLast(FORECAST_WINDOW_DAYS)
-        val recentActiveDaily = recentWindowDaily.filter { it.intervals > 0 }
+
+        // EWMA rate over the last 14 days (half-life = 3.5 days) avoids partial-day dilution.
+        val cutoff14d = latest.epoch - FORECAST_WINDOW_SECONDS
+        val decayLambda = ln(2.0) / EWMA_HALF_LIFE_SECONDS
+        var ewmaConsumed = 0.0
+        var ewmaSeconds = 0.0
+        for (interval in intervals) {
+            if (interval.endEpoch <= cutoff14d) continue
+            val elapsed = interval.endEpoch - interval.startEpoch
+            if (elapsed <= 0L) continue
+            val mid = interval.startEpoch + elapsed / 2L
+            val ageSec = max(0L, latest.epoch - mid).toDouble()
+            val weight = exp(-decayLambda * ageSec)
+            ewmaConsumed += interval.consumptionKwh * weight
+            ewmaSeconds += elapsed.toDouble() * weight
+        }
+        val recentActiveDaily = daily.takeLast(FORECAST_WINDOW_DAYS).filter { it.intervals > 0 }
         val averageDaily =
-            if (recentActiveDaily.isNotEmpty()) {
+            if (ewmaSeconds > 0.0) {
+                ewmaConsumed * 86_400.0 / ewmaSeconds
+            } else if (recentActiveDaily.isNotEmpty()) {
                 recentActiveDaily.sumOf { it.consumptionKwh } / recentActiveDaily.size
             } else {
                 0.0
@@ -161,17 +219,19 @@ object UsageAnalytics {
             val elapsed = interval.endEpoch - interval.startEpoch
             totalConsumed += interval.consumptionKwh
             totalElapsed += elapsed
-            if (peakPower == null || interval.averagePowerKw > peakPower) {
-                peakPower = interval.averagePowerKw
-            }
-            val midEpoch = interval.startEpoch + elapsed / 2L
-            val hour = Instant.ofEpochSecond(midEpoch).atZone(zoneId).hour
-            if (hour in 6..21) {
-                dayConsumed += interval.consumptionKwh
-                dayElapsed += elapsed
-            } else {
-                nightConsumed += interval.consumptionKwh
-                nightElapsed += elapsed
+            if (elapsed <= MAX_POWER_INTERVAL_SECONDS) {
+                if (peakPower == null || interval.averagePowerKw > peakPower) {
+                    peakPower = interval.averagePowerKw
+                }
+                val midEpoch = interval.startEpoch + elapsed / 2L
+                val hour = Instant.ofEpochSecond(midEpoch).atZone(zoneId).hour
+                if (hour in 6..21) {
+                    dayConsumed += interval.consumptionKwh
+                    dayElapsed += elapsed
+                } else {
+                    nightConsumed += interval.consumptionKwh
+                    nightElapsed += elapsed
+                }
             }
             if (interval.rechargeKwh > RECHARGE_EPSILON_KWH) {
                 rechargeCount++
@@ -200,6 +260,9 @@ object UsageAnalytics {
 
         val todayEntry = daily.lastOrNull { it.day == latestDate }
         val yesterdayEntry = daily.lastOrNull { it.day == yesterdayDate && it.intervals > 0 }
+        val latestPower =
+            intervals.lastOrNull { it.endEpoch - it.startEpoch <= MAX_POWER_INTERVAL_SECONDS }
+                ?.averagePowerKw ?: intervals.lastOrNull()?.averagePowerKw
 
         return UsageSummary(
             intervals = intervals,
@@ -220,7 +283,7 @@ object UsageAnalytics {
             last7DaysConsumptionKwh = last7Total,
             last7DaysAverageDailyKwh = last7Average,
             averageDailyKwh = averageDaily,
-            latestPowerKw = intervals.lastOrNull()?.averagePowerKw,
+            latestPowerKw = latestPower,
             averagePowerKw = if (totalElapsed > 0L) totalConsumed * 3_600.0 / totalElapsed else null,
             peakPowerKw = peakPower,
             daytimePowerKw = if (dayElapsed > 0L) dayConsumed * 3_600.0 / dayElapsed else null,
@@ -256,7 +319,7 @@ object UsageAnalytics {
 
     private fun buildInterval(previous: Reading, current: Reading): UsageInterval? {
         val elapsed = current.epoch - previous.epoch
-        if (elapsed < MIN_INTERVAL_SECONDS || elapsed > MAX_INTERVAL_SECONDS) return null
+        if (elapsed < MIN_INTERVAL_SECONDS || elapsed > MAX_ENERGY_INTERVAL_SECONDS) return null
         val previousTotal = previous.totalUsage ?: return null
         val currentTotal = current.totalUsage ?: return null
         val previousBalance = previous.surplusCharge ?: return null

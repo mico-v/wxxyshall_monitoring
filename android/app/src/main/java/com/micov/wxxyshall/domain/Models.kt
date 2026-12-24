@@ -14,6 +14,8 @@ const val MIN_RECHARGE_AMOUNT = 1.0
 const val MAX_RECHARGE_AMOUNT = 500.0
 const val DEFAULT_RECENT_READING_LIMIT = 20
 val RECENT_READING_LIMIT_OPTIONS = listOf(10, 20, 50, 100)
+const val DEFAULT_DAILY_USAGE_DAYS = 14
+val DAILY_USAGE_DAYS_OPTIONS = listOf(7, 14, 30, 60)
 
 enum class ThemeMode(val wireValue: String) {
     SYSTEM("system"),

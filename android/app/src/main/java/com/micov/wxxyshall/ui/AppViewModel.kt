@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -113,6 +114,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val customThemeHex = container.appSettings.customThemeHex
     val pureBlackDark = container.appSettings.pureBlackDark
     val recentReadingLimit = container.appSettings.recentReadingLimit
+    val dailyUsageDays = container.appSettings.dailyUsageDays
+    val dashboardGridMode = container.appSettings.dashboardGridMode
+    val savedAccounts: StateFlow<List<SchoolSession>> =
+        container.sessionStore.accounts.stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            emptyList(),
+        )
     private val _ordersUiState = MutableStateFlow(OrdersUiState())
     val ordersUiState: StateFlow<OrdersUiState> = _ordersUiState.asStateFlow()
     private val _cachedOrders = MutableStateFlow<Map<String, RechargeOrder>>(emptyMap())
@@ -201,7 +210,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (next != null && next.accessToken != previous?.accessToken) {
                     container.pendingPaymentRepository.recoverInterrupted(next.sno)
                     container.resetAuthAlert()
-                    container.scheduler.schedule()
+                    syncCollectionSchedule()
                     container.scheduler.collectNow(force = false)
                     // Read-only reconciliation; never replays a payment during recovery.
                     viewModelScope.launch {
@@ -246,6 +255,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 explicitLogout = false
                 container.clearChargeSessions()
                 container.sessionStore.save(next)
+                _loginRequired.value = false
+                _message.value = "已登录账号 ${next.sno}"
             } catch (error: CancellationException) {
                 throw error
             } catch (error: SchoolException) {
@@ -343,6 +354,73 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             clearOrdersCache()
             clearCampusCardCache()
             DormWidgetUpdater.enqueueLocalRefresh(getApplication())
+        }
+    }
+
+    fun switchAccount(sno: String) {
+        viewModelScope.launch {
+            val target = savedAccounts.value.firstOrNull { it.sno == sno }
+            if (target == null) {
+                _message.value = "未找到账号 $sno"
+                return@launch
+            }
+            if (target.isExpired()) {
+                _message.value = "账号 $sno 登录已过期，请重新登录或导入凭证"
+                return@launch
+            }
+            explicitLogout = false
+            val switched = container.sessionStore.switchAccount(sno)
+            if (switched) {
+                _loginRequired.value = false
+                _message.value = "已切换至账号 $sno"
+            }
+        }
+    }
+
+    fun removeAccount(sno: String) {
+        viewModelScope.launch {
+            val removed = savedAccounts.value.firstOrNull { it.sno == sno }
+            explicitLogout = true
+            container.sessionStore.removeAccount(sno)
+            if (removed != null) container.forgetChargeSession(removed)
+            try {
+                container.schoolDisplayCache.clear(sno)
+            } catch (_: java.io.IOException) {
+            }
+            try {
+                container.campusCardCache.clear(sno)
+            } catch (_: java.io.IOException) {
+            }
+            val remaining = container.sessionStore.accounts.first()
+            if (remaining.isEmpty()) {
+                container.scheduler.cancelAll()
+                clearOrdersCache()
+                clearCampusCardCache()
+                _optionSnapshots.value = emptyMap()
+                _loginRequired.value = false
+            }
+            DormWidgetUpdater.enqueueLocalRefresh(getApplication())
+            _message.value = "已移除账号 $sno"
+        }
+    }
+
+    fun disconnectActiveAccount() {
+        viewModelScope.launch {
+            explicitLogout = true
+            container.scheduler.cancelAll()
+            container.sessionStore.disconnectActive()
+            _loginRequired.value = false
+            _message.value = "已切换为离线模式，已保存的账号仍可随时启用"
+        }
+    }
+
+    private suspend fun syncCollectionSchedule() {
+        val minPoll =
+            withContext(Dispatchers.IO) {
+                container.targetRepository.all().minOfOrNull { it.pollIntervalMinutes }
+            } ?: com.micov.wxxyshall.domain.DEFAULT_POLL_INTERVAL_MINUTES
+        if (_session.value != null) {
+            container.scheduler.schedule(minPoll)
         }
     }
 
@@ -514,12 +592,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             container.targetRepository.delete(existing.key)
         }
         DormWidgetUpdater.enqueueLocalRefresh(getApplication())
+        syncCollectionSchedule()
         container.scheduler.collectNow(force = false)
         saved
     }
 
     suspend fun deleteTarget(target: Target): Result<Unit> = runCatching {
         container.targetRepository.delete(target.key)
+        syncCollectionSchedule()
         DormWidgetUpdater.enqueueLocalRefresh(getApplication())
     }
 
@@ -1124,6 +1204,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setRecentReadingLimit(limit: Int) {
         container.appSettings.setRecentReadingLimit(limit)
+    }
+
+    fun setDailyUsageDays(days: Int) {
+        container.appSettings.setDailyUsageDays(days)
+    }
+
+    fun setDashboardGridMode(gridMode: Boolean) {
+        container.appSettings.setDashboardGridMode(gridMode)
     }
 
     private fun requireSession(): SchoolSession {

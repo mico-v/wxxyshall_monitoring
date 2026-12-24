@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,11 +23,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -35,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,12 +62,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.micov.wxxyshall.diagnostics.Diagnostics
-import com.micov.wxxyshall.domain.RECENT_READING_LIMIT_OPTIONS
+import com.micov.wxxyshall.domain.DAILY_USAGE_DAYS_OPTIONS
+import com.micov.wxxyshall.domain.SchoolSession
 import com.micov.wxxyshall.domain.ThemeMode
 import com.micov.wxxyshall.domain.ThemePalette
 import com.micov.wxxyshall.ui.AppViewModel
@@ -72,11 +83,14 @@ import com.micov.wxxyshall.ui.components.ColorSwatchOption
 import com.micov.wxxyshall.ui.components.ColorWheelPickerDialog
 import com.micov.wxxyshall.ui.components.ExportSessionDialog
 import com.micov.wxxyshall.ui.components.ImportSessionDialog
+import com.micov.wxxyshall.ui.components.InfoBanner
+import com.micov.wxxyshall.ui.components.KeyValueRow
 import com.micov.wxxyshall.ui.components.OnResume
 import com.micov.wxxyshall.ui.components.PageTopBar
 import com.micov.wxxyshall.ui.components.Panel
 import com.micov.wxxyshall.ui.components.SectionHeading
 import com.micov.wxxyshall.ui.components.StatusPill
+import com.micov.wxxyshall.ui.components.formatDateTime
 import com.micov.wxxyshall.widget.DormWidgetConfigActivity
 import com.micov.wxxyshall.widget.DormWidgetUpdater
 import kotlinx.coroutines.launch
@@ -86,9 +100,10 @@ enum class SettingsSection(
     val title: String,
     val subtitle: String,
 ) {
+    ACCOUNT("settings-account", "账号", "多账号切换、添加账号与登录凭证导入导出"),
     APPEARANCE("settings-appearance", "外观", "明暗模式、OLED 纯黑背景与主题颜色轮盘"),
-    CONFIG("settings-config", "配置", "最近读数条数、桌面小组件与系统通知"),
-    SECURITY("settings-security", "安全", "充值身份验证、登录 Cookie 导入与导出"),
+    CONFIG("settings-config", "配置", "每日消耗天数、首页卡片布局、桌面小组件与通知"),
+    SECURITY("settings-security", "安全", "校园卡充值身份验证与支付安全保护"),
     DEBUG("settings-debug", "调试", "Debug 诊断模式、读数与预测模型准确度记录"),
 }
 
@@ -120,18 +135,17 @@ fun SettingsScreen(
     }
 
     val session by viewModel.session.collectAsStateWithLifecycle()
-    val loginBusy by viewModel.loginBusy.collectAsStateWithLifecycle()
+    val savedAccounts by viewModel.savedAccounts.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val themePalette by viewModel.themePalette.collectAsStateWithLifecycle()
     val customThemeHex by viewModel.customThemeHex.collectAsStateWithLifecycle()
     val pureBlackDark by viewModel.pureBlackDark.collectAsStateWithLifecycle()
-    val recentReadingLimit by viewModel.recentReadingLimit.collectAsStateWithLifecycle()
+    val dailyUsageDays by viewModel.dailyUsageDays.collectAsStateWithLifecycle()
+    val dashboardGridMode by viewModel.dashboardGridMode.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricPaymentsEnabled.collectAsStateWithLifecycle()
     val diagEnabled by Diagnostics.enabled.collectAsStateWithLifecycle()
     val dataRecording by Diagnostics.dataRecordingEnabled.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
 
     var widgetCount by remember { mutableStateOf(DormWidgetUpdater.activeWidgetIds(context).size) }
     var notificationsEnabled by remember { mutableStateOf(true) }
@@ -139,10 +153,6 @@ fun SettingsScreen(
         notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
         widgetCount = DormWidgetUpdater.activeWidgetIds(context).size
     }
-
-    var confirmLogout by remember { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
 
     val navigateSection: (SettingsSection) -> Unit = { section ->
         if (onOpenSection != null) {
@@ -152,6 +162,20 @@ fun SettingsScreen(
         }
     }
 
+    val accountSummary =
+        remember(session, savedAccounts) {
+            when {
+                session != null && savedAccounts.size > 1 ->
+                    "当前 ${session!!.sno} · 已保存 ${savedAccounts.size} 个账号"
+                session != null -> {
+                    val days = (session!!.secondsLeft() / 86_400L).toInt()
+                    "当前 ${session!!.sno} · 约剩 $days 天"
+                }
+                savedAccounts.isNotEmpty() ->
+                    "离线模式 · 已保存 ${savedAccounts.size} 个账号可切换"
+                else -> "未登录 · 点击登录或导入凭证"
+            }
+        }
     val appearanceSummary =
         remember(themeMode, themePalette, customThemeHex, pureBlackDark) {
             val modeLabel =
@@ -166,16 +190,16 @@ fun SettingsScreen(
             "$modeLabel · $paletteLabel"
         }
     val configSummary =
-        remember(recentReadingLimit, widgetCount, notificationsEnabled) {
+        remember(dailyUsageDays, dashboardGridMode, widgetCount, notificationsEnabled) {
+            val layout = if (dashboardGridMode) "双列卡片" else "单列列表"
             val widgetPart = if (widgetCount > 0) "$widgetCount 个小组件" else "桌面小组件"
             val notifPart = if (notificationsEnabled) "通知已开" else "通知未开"
-            "最近读数 $recentReadingLimit 条 · $widgetPart · $notifPart"
+            "每日消耗 $dailyUsageDays 天 · $layout · $widgetPart · $notifPart"
         }
     val securitySummary =
-        remember(biometricEnabled, session) {
-            val bio = if (biometricEnabled) "充值验证已开启" else "充值验证未开启"
-            val cred = if (session != null) "可导出/导入登录 Cookie" else "支持导入服务端 Cookie"
-            "$bio · $cred"
+        remember(biometricEnabled) {
+            if (biometricEnabled) "充值验证已开启 · 支付界面防截屏"
+            else "充值验证未开启 · 支付界面防截屏"
         }
     val debugSummary =
         remember(diagEnabled, dataRecording) {
@@ -187,104 +211,36 @@ fun SettingsScreen(
         }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             PageTopBar(
                 title = "应用设置",
-                subtitle = "账号会话、外观配色、桌面小组件与诊断工具",
+                subtitle = "账号管理、外观配色、显示偏好与诊断工具",
             )
-        },
+        }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "account") {
-                Panel(tonal = true) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        "学校账号",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.semantics { heading() },
-                                    )
-                                    StatusPill(
-                                        text = if (session == null) "未登录" else "已连接",
-                                        containerColor =
-                                            if (session == null) {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            } else {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            },
-                                        contentColor =
-                                            if (session == null) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            },
-                                    )
-                                }
-                                Text(
-                                    text = session?.sno.orEmpty().ifBlank { "登录后开始采集" },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                val days =
-                                    session?.let { (it.secondsLeft() / 86_400).toInt() } ?: 0
-                                Text(
-                                    text =
-                                        if (session == null) {
-                                            "离线仍可查看本机历史；支持账号密码或导入服务端 Cookie 登录"
-                                        } else {
-                                            "登录状态约剩 $days 天"
-                                        },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (session == null) {
-                                Button(onClick = viewModel::requestLogin) { Text("登录") }
-                            } else {
-                                OutlinedButton(onClick = { confirmLogout = true }) {
-                                    Text("退出登录")
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (session != null) {
-                                OutlinedButton(
-                                    onClick = { showExportDialog = true },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("导出登录 Cookie")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { showImportDialog = true },
-                                enabled = !loginBusy,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("导入 Cookie / 凭证")
-                            }
-                        }
-                    }
-                }
-            }
-
             item(key = "settings-sections") {
                 Panel {
+                    SettingActionRow(
+                        icon = {
+                            Icon(
+                                Icons.Outlined.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        title = SettingsSection.ACCOUNT.title,
+                        supportingText = accountSummary,
+                        onClick = { navigateSection(SettingsSection.ACCOUNT) },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
                     SettingActionRow(
                         icon = {
                             Icon(
@@ -348,21 +304,6 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "privacy-note") {
-                Panel {
-                    Text(
-                        text = "本地数据",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = "本应用不使用项目服务器。学校接口由本机直接访问，历史读数、订单缓存和设置仅保存在当前设备。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
             item(key = "about-entry") {
                 Panel {
                     SettingActionRow(
@@ -374,48 +315,12 @@ fun SettingsScreen(
                             )
                         },
                         title = "关于与项目信息",
-                        supportingText = "检查版本更新、查看架构说明，并前往 @mico-v GitHub 与开源仓库",
+                        supportingText = "检查版本更新、查看架构说明与开源仓库",
                         onClick = onAbout,
                     )
                 }
             }
         }
-    }
-
-    if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("退出登录") },
-            text = { Text("退出后将清除本机保存的学校登录会话与订单缓存，已保存的宿舍历史读数仍保留在本地。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmLogout = false
-                        viewModel.logout()
-                    }
-                ) {
-                    Text("确认退出", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
-        )
-    }
-
-    val activeSession = session
-    if (showExportDialog && activeSession != null) {
-        ExportSessionDialog(
-            session = activeSession,
-            onDismiss = { showExportDialog = false },
-            onCopied = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-        )
-    }
-
-    if (showImportDialog) {
-        ImportSessionDialog(
-            busy = loginBusy,
-            onDismiss = { showImportDialog = false },
-            onImport = viewModel::loginWithCredential,
-        )
     }
 }
 
@@ -442,6 +347,11 @@ fun SettingsSectionScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (section) {
+                SettingsSection.ACCOUNT -> {
+                    item(key = "account-content") {
+                        AccountSettingsContent(viewModel = viewModel, snackbar = snackbar)
+                    }
+                }
                 SettingsSection.APPEARANCE -> {
                     item(key = "appearance-content") {
                         AppearanceSettingsContent(viewModel = viewModel)
@@ -454,7 +364,7 @@ fun SettingsSectionScreen(
                 }
                 SettingsSection.SECURITY -> {
                     item(key = "security-content") {
-                        SecuritySettingsContent(viewModel = viewModel, snackbar = snackbar)
+                        SecuritySettingsContent(viewModel = viewModel)
                     }
                 }
                 SettingsSection.DEBUG -> {
@@ -462,6 +372,327 @@ fun SettingsSectionScreen(
                         DiagnosticsCard(viewModel = viewModel)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountSettingsContent(
+    viewModel: AppViewModel,
+    snackbar: SnackbarHostState,
+) {
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val savedAccounts by viewModel.savedAccounts.collectAsStateWithLifecycle()
+    val loginBusy by viewModel.loginBusy.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var exportingAccount by remember { mutableStateOf<SchoolSession?>(null) }
+    var removingAccount by remember { mutableStateOf<SchoolSession?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsCard(
+            title = "已保存账号",
+            supportingText = "切换账号会自动切换对应的充值订单与校园卡账单缓存；本机宿舍读数历史保留共享",
+        ) {
+            if (savedAccounts.isEmpty()) {
+                InfoBanner(text = "当前尚未保存学校账号，可通过下方密码登录或导入凭证添加。")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    savedAccounts.forEach { account ->
+                        val isActive = account.sno == session?.sno
+                        val isExpired = account.isExpired()
+                        val daysLeft = (account.secondsLeft() / 86_400L).toInt()
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color =
+                                if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                            border =
+                                BorderStroke(
+                                    1.dp,
+                                    if (isActive) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    },
+                                ),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = account.sno,
+                                        style =
+                                            MaterialTheme.typography.titleMedium.copy(
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatusPill(
+                                        text =
+                                            when {
+                                                isActive -> "当前使用"
+                                                isExpired -> "已过期"
+                                                else -> "约剩 $daysLeft 天"
+                                            },
+                                        containerColor =
+                                            when {
+                                                isActive ->
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                isExpired ->
+                                                    MaterialTheme.colorScheme.errorContainer
+                                                else ->
+                                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                        contentColor =
+                                            when {
+                                                isActive ->
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                isExpired ->
+                                                    MaterialTheme.colorScheme.onErrorContainer
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                    )
+                                }
+                                Text(
+                                    text =
+                                        if (isExpired) {
+                                            "会话已过期，可重新登录或导入新凭证更新"
+                                        } else {
+                                            "有效期约剩 $daysLeft 天 · 登录于 ${formatDateTime(account.loginTime)}"
+                                        },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (!isActive) {
+                                        Button(
+                                            onClick = { viewModel.switchAccount(account.sno) },
+                                            enabled = !loginBusy,
+                                            contentPadding =
+                                                PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text("切换", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { exportingAccount = account },
+                                        contentPadding =
+                                            PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("导出凭证", maxLines = 1, softWrap = false)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = { removingAccount = account },
+                                        contentPadding =
+                                            PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = "移除",
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsCard(
+            title = "添加或更新账号",
+            supportingText = "支持保存多个学校账号；导入服务端 token.json 或浏览器 Cookie 可共享登录态不互踢",
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { showPasswordDialog = true },
+                    enabled = !loginBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("密码登录", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { showImportDialog = true },
+                    enabled = !loginBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("导入凭证", maxLines = 1, softWrap = false)
+                }
+            }
+            if (session != null) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = viewModel::disconnectActiveAccount,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("切换为离线模式（保留已存账号）", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+
+    if (showPasswordDialog) {
+        AddPasswordAccountDialog(
+            busy = loginBusy,
+            onDismiss = { showPasswordDialog = false },
+            onSubmit = { sno, pwd ->
+                viewModel.login(sno, pwd)
+                showPasswordDialog = false
+            },
+        )
+    }
+
+    val toExport = exportingAccount
+    if (toExport != null) {
+        ExportSessionDialog(
+            session = toExport,
+            onDismiss = { exportingAccount = null },
+            onCopied = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+        )
+    }
+
+    if (showImportDialog) {
+        ImportSessionDialog(
+            busy = loginBusy,
+            onDismiss = { showImportDialog = false },
+            onImport = viewModel::loginWithCredential,
+        )
+    }
+
+    val toRemove = removingAccount
+    if (toRemove != null) {
+        AlertDialog(
+            onDismissRequest = { removingAccount = null },
+            title = { Text("移除账号") },
+            text = {
+                Text("移除账号 ${toRemove.sno} 并清除其订单与校园卡缓存？本机宿舍电费历史读数仍保留。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        removingAccount = null
+                        viewModel.removeAccount(toRemove.sno)
+                    }
+                ) {
+                    Text("确认移除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removingAccount = null }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddPasswordAccountDialog(
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (String, String) -> Unit,
+) {
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    val canSubmit = !busy && username.isNotBlank() && password.isNotBlank()
+
+    fun submit() {
+        if (!canSubmit) return
+        val pwd = password
+        password = ""
+        onSubmit(username.trim(), pwd)
+    }
+
+    Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 440.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "添加学校账号",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = "使用账号密码登录会替换该账号在学校侧的旧会话；如需与 Web 服务端共存，请使用“导入凭证”。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("学号") },
+                    enabled = !busy,
+                    singleLine = true,
+                    keyboardOptions =
+                        KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next,
+                        ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("密码") },
+                    enabled = !busy,
+                    singleLine = true,
+                    visualTransformation =
+                        if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { visible = !visible }, enabled = !busy) {
+                            Text(if (visible) "隐藏" else "显示", maxLines = 1, softWrap = false)
+                        }
+                    },
+                    keyboardOptions =
+                        KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AdaptiveDialogActions(
+                    secondary = { mod ->
+                        OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = mod) {
+                            Text("取消", maxLines = 1, softWrap = false)
+                        }
+                    },
+                    primary = { mod ->
+                        Button(onClick = ::submit, enabled = canSubmit, modifier = mod) {
+                            Text("登录并添加", maxLines = 1, softWrap = false)
+                        }
+                    },
+                )
             }
         }
     }
@@ -494,7 +725,9 @@ private fun AppearanceSettingsContent(viewModel: AppViewModel) {
                                     ThemeMode.SYSTEM -> "跟随系统"
                                     ThemeMode.LIGHT -> "亮色"
                                     ThemeMode.DARK -> "暗色"
-                                }
+                                },
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         },
                     )
@@ -574,7 +807,9 @@ private fun AppearanceSettingsContent(viewModel: AppViewModel) {
                         "打开颜色轮盘调整（当前 #$customThemeHex）"
                     } else {
                         "打开颜色轮盘自选颜色"
-                    }
+                    },
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -597,7 +832,8 @@ private fun AppearanceSettingsContent(viewModel: AppViewModel) {
 @Composable
 private fun ConfigSettingsContent(viewModel: AppViewModel) {
     val targets by viewModel.targets.collectAsStateWithLifecycle()
-    val recentReadingLimit by viewModel.recentReadingLimit.collectAsStateWithLifecycle()
+    val dailyUsageDays by viewModel.dailyUsageDays.collectAsStateWithLifecycle()
+    val dashboardGridMode by viewModel.dashboardGridMode.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var notificationsEnabled by remember { mutableStateOf(true) }
     var widgetIds by remember { mutableStateOf(DormWidgetUpdater.activeWidgetIds(context)) }
@@ -617,20 +853,41 @@ private fun ConfigSettingsContent(viewModel: AppViewModel) {
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsCard(
-            title = "最近读数",
-            supportingText = "宿舍详情显示最近读取的记录条数",
+            title = "每日消耗列表",
+            supportingText = "宿舍详情页展示最近多少天的每日用电消耗",
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RECENT_READING_LIMIT_OPTIONS.forEach { limit ->
+                DAILY_USAGE_DAYS_OPTIONS.forEach { days ->
                     AppFilterChip(
-                        selected = recentReadingLimit == limit,
-                        onClick = { viewModel.setRecentReadingLimit(limit) },
-                        label = { Text("$limit 条") },
+                        selected = dailyUsageDays == days,
+                        onClick = { viewModel.setDailyUsageDays(days) },
+                        label = { Text("$days 天", maxLines = 1, softWrap = false) },
                     )
                 }
+            }
+        }
+
+        SettingsCard(
+            title = "多宿舍首页布局",
+            supportingText = "存在多间宿舍时，首页卡片排列方式（单宿舍默认直达详情页）",
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppFilterChip(
+                    selected = dashboardGridMode,
+                    onClick = { viewModel.setDashboardGridMode(true) },
+                    label = { Text("双列卡片", maxLines = 1, softWrap = false) },
+                )
+                AppFilterChip(
+                    selected = !dashboardGridMode,
+                    onClick = { viewModel.setDashboardGridMode(false) },
+                    label = { Text("单列列表", maxLines = 1, softWrap = false) },
+                )
             }
         }
 
@@ -654,7 +911,7 @@ private fun ConfigSettingsContent(viewModel: AppViewModel) {
                 ) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("同步显示")
+                    Text("同步显示", maxLines = 1, softWrap = false)
                 }
                 if (widgetIds.isNotEmpty()) {
                     Button(
@@ -667,7 +924,7 @@ private fun ConfigSettingsContent(viewModel: AppViewModel) {
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("更换宿舍")
+                        Text("更换宿舍", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -776,7 +1033,7 @@ private fun ConfigSettingsContent(viewModel: AppViewModel) {
                                 onClick = { choosingWidgetDialog = false },
                                 modifier = actionModifier,
                             ) {
-                                Text("关闭")
+                                Text("关闭", maxLines = 1, softWrap = false)
                             }
                         }
                     )
@@ -787,16 +1044,8 @@ private fun ConfigSettingsContent(viewModel: AppViewModel) {
 }
 
 @Composable
-private fun SecuritySettingsContent(
-    viewModel: AppViewModel,
-    snackbar: SnackbarHostState,
-) {
-    val session by viewModel.session.collectAsStateWithLifecycle()
-    val loginBusy by viewModel.loginBusy.collectAsStateWithLifecycle()
+private fun SecuritySettingsContent(viewModel: AppViewModel) {
     val biometricEnabled by viewModel.biometricPaymentsEnabled.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var showExport by remember { mutableStateOf(false) }
-    var showImport by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsCard(
@@ -836,47 +1085,14 @@ private fun SecuritySettingsContent(
         }
 
         SettingsCard(
-            title = "登录 Cookie 与跨端会话共享",
-            supportingText = "学校同一账号仅保留一个有效 token；通过导入或导出 Cookie / token.json 可与 Go Web 服务端共享同一登录态而不互踢",
+            title = "支付界面保护",
+            supportingText = "支付流程的内置防护措施",
         ) {
-            AdaptiveDialogActions(
-                secondary = { mod ->
-                    OutlinedButton(
-                        onClick = { showImport = true },
-                        enabled = !loginBusy,
-                        modifier = mod,
-                    ) {
-                        Text("导入 Cookie / 凭证")
-                    }
-                },
-                primary = { mod ->
-                    Button(
-                        onClick = { showExport = true },
-                        enabled = session != null,
-                        modifier = mod,
-                    ) {
-                        Text("导出当前登录 Cookie")
-                    }
-                },
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                KeyValueRow("防截屏保护", "充值页自动启用 FLAG_SECURE")
+                KeyValueRow("支付键盘", "每次支付拉取学校随机键位，密码不落盘")
+            }
         }
-    }
-
-    val activeSession = session
-    if (showExport && activeSession != null) {
-        ExportSessionDialog(
-            session = activeSession,
-            onDismiss = { showExport = false },
-            onCopied = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-        )
-    }
-
-    if (showImport) {
-        ImportSessionDialog(
-            busy = loginBusy,
-            onDismiss = { showImport = false },
-            onImport = viewModel::loginWithCredential,
-        )
     }
 }
 

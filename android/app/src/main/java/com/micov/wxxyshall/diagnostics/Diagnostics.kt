@@ -205,8 +205,21 @@ object Diagnostics {
     }
 
     fun screen(name: String) {
-        currentScreen = name.substringBefore('?').take(80)
+        val next = name.substringBefore('?').take(80)
+        if (next != currentScreen) {
+            emitWindowFrames(currentScreen)
+            currentScreen = next
+        }
         event("ui.screen", mapOf("screen" to currentScreen))
+    }
+
+    private fun emitWindowFrames(screenName: String) {
+        val snap = monitor?.snapshotAndReset() ?: return
+        val frameCount = (snap["frames"] as? Number)?.toLong() ?: 0L
+        if (frameCount > 0L) {
+            frameSnapshot = snap
+            event("performance.frames", snap + ("screen" to screenName))
+        }
     }
 
     fun event(name: String, fields: Map<String, Any?> = emptyMap()) {
@@ -316,10 +329,7 @@ object Diagnostics {
                                 "queue_dropped" to dropped.get(),
                             ),
                         )
-                        monitor?.snapshot()?.let { snapshot ->
-                            frameSnapshot = snapshot
-                            event("performance.frames", snapshot + ("screen" to currentScreen))
-                        }
+                        emitWindowFrames(currentScreen)
                         cpu = nextCpu
                         wall = nextWall
                     } catch (error: CancellationException) {
@@ -336,8 +346,7 @@ object Diagnostics {
         sampleJob?.cancel()
         sampleJob = null
         monitor?.let {
-            frameSnapshot = it.snapshot()
-            event("performance.frames", frameSnapshot + ("screen" to currentScreen))
+            emitWindowFrames(currentScreen)
             runCatching { it.close() }
         }
         monitor = null

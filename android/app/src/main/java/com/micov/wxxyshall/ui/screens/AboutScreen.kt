@@ -121,11 +121,11 @@ fun AboutScreen(onBack: () -> Unit) {
         remember(context) {
             runCatching {
                     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                    val versionName = info.versionName.orEmpty().ifBlank { "0.6.1" }
+                    val versionName = info.versionName.orEmpty().ifBlank { "0.7.0" }
                     val versionCode = PackageInfoCompat.getLongVersionCode(info)
                     versionName to versionCode
                 }
-                .getOrDefault("0.6.1" to 9L)
+                .getOrDefault("0.7.0" to 10L)
         }
     val versionName = packageMeta.first
     val versionCode = packageMeta.second
@@ -264,7 +264,7 @@ fun AboutScreen(onBack: () -> Unit) {
         topBar = {
             PageTopBar(
                 title = "关于与项目信息",
-                subtitle = "宿舍电费 · v$versionName (Build $versionCode)",
+                subtitle = "版本更新、开源项目与运行环境",
                 onBack = onBack,
             )
         },
@@ -305,7 +305,7 @@ fun AboutScreen(onBack: () -> Unit) {
                                     style = MaterialTheme.typography.titleLarge,
                                 )
                                 StatusPill(
-                                    text = "v$versionName",
+                                    text = "v$versionName ($versionCode)",
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
@@ -498,7 +498,6 @@ fun AboutScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KeyValueRow("客户端版本", "v$versionName (Build $versionCode)")
                         KeyValueRow("应用包名", context.packageName)
                         KeyValueRow("系统版本", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                         KeyValueRow("当前设备", "${Build.MANUFACTURER} ${Build.MODEL}")

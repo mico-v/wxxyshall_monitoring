@@ -62,6 +62,9 @@ class ForecastEvaluatorTest {
         assertTrue(calendarMetric.checkpoints72h >= 2)
         // Because Day 1 only had 2 hours (0.5 kWh), calendar-day averaging underestimates true 6.0 kWh/day,
         // whereas time-weighted and EWMA rates recover 6.0 kWh/day with near-zero error!
+        // Production UsageAnalytics now uses EWMA (3.5d half-life), eliminating partial-day dilution!
+        val liveAverage = UsageAnalytics.summarize(readings, zoneId = ZoneOffset.UTC).averageDailyKwh
+        assertTrue("Expected live EWMA ~6.0 kWh/day but got $liveAverage", kotlin.math.abs(liveAverage - 6.0) < 0.05)
         assertTrue(timeWeightedMetric.mae24hKwh < 0.05)
         assertTrue(ewmaMetric.mae24hKwh < 0.05)
         assertTrue(timeWeightedMetric.mae24hKwh < calendarMetric.mae24hKwh)

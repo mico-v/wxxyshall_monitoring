@@ -103,7 +103,8 @@ object ForecastEvaluator {
         val summary = UsageAnalytics.summarize(readings, zoneId = zoneId)
         val intervals = summary.intervals
         val anchorEpoch = summary.lastEpoch ?: readings.last().epoch
-        return computeRatesAt(summary.averageDailyKwh, intervals, anchorEpoch, zoneId)
+        val legacyBaseline = legacyCalendar14dMean(intervals, zoneId)
+        return computeRatesAt(legacyBaseline, intervals, anchorEpoch, zoneId)
     }
 
     fun evaluateDorm(
@@ -126,7 +127,12 @@ object ForecastEvaluator {
             }
         val latestRates =
             if (ordered.size >= 2) {
-                computeRatesAt(fullSummary.averageDailyKwh, allIntervals, lastEpoch, zoneId)
+                computeRatesAt(
+                    legacyCalendar14dMean(allIntervals, zoneId),
+                    allIntervals,
+                    lastEpoch,
+                    zoneId,
+                )
             } else {
                 emptyMap()
             }
@@ -168,12 +174,10 @@ object ForecastEvaluator {
                 ) {
                     intervalPrefixEnd++
                 }
-                val historyReadings = ordered.subList(0, idx + 1)
                 val historyIntervals = allIntervals.subList(0, intervalPrefixEnd)
                 if (historyIntervals.isEmpty()) continue
 
-                val baselineCalendar =
-                    UsageAnalytics.summarize(historyReadings, zoneId = zoneId).averageDailyKwh
+                val baselineCalendar = legacyCalendar14dMean(historyIntervals, zoneId)
                 val rates = computeRatesAt(baselineCalendar, historyIntervals, t, zoneId)
 
                 rates.forEach { (modelId, predDaily) ->
@@ -206,9 +210,9 @@ object ForecastEvaluator {
 
         val labels =
             mapOf(
-                MODEL_CALENDAR_14D to "当前模型：14日日历均值",
+                MODEL_CALENDAR_14D to "旧版基线：14日简单日均",
                 MODEL_TIME_WEIGHTED_14D to "候选模型A：14日有效时长加权",
-                MODEL_EWMA_3D5 to "候选模型B：指数衰减加权 (半衰期3.5天)",
+                MODEL_EWMA_3D5 to "当前模型：指数衰减加权 (半衰期3.5天)",
                 MODEL_DIURNAL_7D to "候选模型C：7日昼夜分时功率",
             )
 
@@ -424,6 +428,22 @@ object ForecastEvaluator {
         }
         if (coveredSeconds < (horizonSeconds * MIN_COVERAGE_RATIO).toLong()) return null
         return consumedKwh * (horizonSeconds.toDouble() / coveredSeconds.toDouble())
+    }
+
+    private fun legacyCalendar14dMean(
+        intervals: List<UsageInterval>,
+        zoneId: ZoneId,
+    ): Double {
+        val byDay = HashMap<java.time.LocalDate, Double>()
+        for (interval in intervals) {
+            val elapsed = interval.endEpoch - interval.startEpoch
+            if (elapsed > UsageAnalytics.MAX_POWER_INTERVAL_SECONDS) continue
+            val day = Instant.ofEpochSecond(interval.endEpoch).atZone(zoneId).toLocalDate()
+            byDay[day] = (byDay[day] ?: 0.0) + interval.consumptionKwh
+        }
+        if (byDay.isEmpty()) return 0.0
+        val recent = byDay.toSortedMap().entries.toList().takeLast(14)
+        return recent.sumOf { it.value } / recent.size
     }
 
     private fun round3(value: Double): Double =

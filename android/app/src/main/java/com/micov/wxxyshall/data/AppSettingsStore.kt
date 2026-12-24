@@ -1,7 +1,9 @@
 package com.micov.wxxyshall.data
 
 import android.content.Context
+import com.micov.wxxyshall.domain.DAILY_USAGE_DAYS_OPTIONS
 import com.micov.wxxyshall.domain.DEFAULT_CUSTOM_THEME_HEX
+import com.micov.wxxyshall.domain.DEFAULT_DAILY_USAGE_DAYS
 import com.micov.wxxyshall.domain.DEFAULT_RECENT_READING_LIMIT
 import com.micov.wxxyshall.domain.RECENT_READING_LIMIT_OPTIONS
 import com.micov.wxxyshall.domain.ThemeAppearance
@@ -48,6 +50,16 @@ class AppSettingsStore(context: Context) {
             )
         )
     val recentReadingLimit: StateFlow<Int> = _recentReadingLimit.asStateFlow()
+    private val _dailyUsageDays =
+        MutableStateFlow(
+            normalizeDailyUsageDays(
+                prefs.getInt(KEY_DAILY_USAGE_DAYS, DEFAULT_DAILY_USAGE_DAYS)
+            )
+        )
+    val dailyUsageDays: StateFlow<Int> = _dailyUsageDays.asStateFlow()
+    private val _dashboardGridMode =
+        MutableStateFlow(prefs.getBoolean(KEY_DASHBOARD_GRID_MODE, true))
+    val dashboardGridMode: StateFlow<Boolean> = _dashboardGridMode.asStateFlow()
 
     fun setBiometricPaymentsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BIOMETRIC_PAYMENTS, enabled).apply()
@@ -81,6 +93,17 @@ class AppSettingsStore(context: Context) {
         _recentReadingLimit.value = normalized
     }
 
+    fun setDailyUsageDays(days: Int) {
+        val normalized = normalizeDailyUsageDays(days)
+        prefs.edit().putInt(KEY_DAILY_USAGE_DAYS, normalized).apply()
+        _dailyUsageDays.value = normalized
+    }
+
+    fun setDashboardGridMode(gridMode: Boolean) {
+        prefs.edit().putBoolean(KEY_DASHBOARD_GRID_MODE, gridMode).apply()
+        _dashboardGridMode.value = gridMode
+    }
+
     companion object {
         internal const val PREFS_NAME = "app-settings"
         private const val KEY_BIOMETRIC_PAYMENTS = "biometric_payments_enabled"
@@ -89,6 +112,8 @@ class AppSettingsStore(context: Context) {
         private const val KEY_CUSTOM_THEME_HEX = "custom_theme_hex"
         private const val KEY_PURE_BLACK_DARK = "pure_black_dark"
         private const val KEY_RECENT_READING_LIMIT = "recent_reading_limit"
+        private const val KEY_DAILY_USAGE_DAYS = "daily_usage_days"
+        private const val KEY_DASHBOARD_GRID_MODE = "dashboard_grid_mode"
 
         fun readAppearance(context: Context): ThemeAppearance {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -106,3 +131,6 @@ class AppSettingsStore(context: Context) {
 
 fun normalizeRecentReadingLimit(limit: Int): Int =
     limit.takeIf { it in RECENT_READING_LIMIT_OPTIONS } ?: DEFAULT_RECENT_READING_LIMIT
+
+fun normalizeDailyUsageDays(days: Int): Int =
+    days.takeIf { it in DAILY_USAGE_DAYS_OPTIONS } ?: DEFAULT_DAILY_USAGE_DAYS

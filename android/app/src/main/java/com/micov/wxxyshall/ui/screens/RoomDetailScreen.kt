@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,6 +52,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.work.WorkInfo
+import com.micov.wxxyshall.domain.DailyUsage
 import com.micov.wxxyshall.domain.Reading
 import com.micov.wxxyshall.domain.Target
 import com.micov.wxxyshall.ui.AppViewModel
@@ -57,34 +61,43 @@ import com.micov.wxxyshall.ui.components.AppFilterChip
 import com.micov.wxxyshall.ui.components.BalanceChart
 import com.micov.wxxyshall.ui.components.BalancePill
 import com.micov.wxxyshall.ui.components.EmptyBlock
+import com.micov.wxxyshall.ui.components.InfoBanner
 import com.micov.wxxyshall.ui.components.KeyValueRow
 import com.micov.wxxyshall.ui.components.MetricTile
 import com.micov.wxxyshall.ui.components.PageTopBar
 import com.micov.wxxyshall.ui.components.Panel
 import com.micov.wxxyshall.ui.components.SectionHeading
+import com.micov.wxxyshall.ui.components.StatusPill
 import com.micov.wxxyshall.ui.components.UsageBarChart
 import com.micov.wxxyshall.ui.components.formatBalance
 import com.micov.wxxyshall.ui.components.formatFullDateTime
 import com.micov.wxxyshall.ui.components.formatPowerKw
 import com.micov.wxxyshall.ui.components.formatSigned
-import com.micov.wxxyshall.ui.components.formatTime
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-private val DETAIL_DAY_FILTERS = listOf(1 to "1天", 3 to "3天", 7 to "7天", 30 to "30天", 0 to "全部")
+private val DETAIL_DAY_FILTERS = listOf(7 to "7天", 14 to "14天", 30 to "30天", 90 to "90天", 0 to "全部")
 private val DETAIL_SHORT_DAY = DateTimeFormatter.ofPattern("MM-dd")
 
 @Composable
 fun RoomDetailScreen(
     viewModel: AppViewModel,
     target: Target?,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onEdit: () -> Unit,
     onRecharge: () -> Unit,
     onOpenTable: () -> Unit,
+    onAdd: (() -> Unit)? = null,
 ) {
-    val recentReadingLimit by viewModel.recentReadingLimit.collectAsStateWithLifecycle()
+    val dailyUsageDays by viewModel.dailyUsageDays.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val work by viewModel.collectionWork.collectAsStateWithLifecycle()
+    val collection by viewModel.collectionStatus.collectAsStateWithLifecycle()
+    val activeWork = remember(work) { work.firstOrNull { !it.state.isFinished } }
+    val isHomeMode = onBack == null
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -96,10 +109,23 @@ fun RoomDetailScreen(
                 title = target?.label ?: "宿舍详情",
                 subtitle =
                     target?.let {
-                        "${it.campus} · ${it.building} ${it.room} · 每 ${it.pollIntervalMinutes} 分钟采集"
+                        "${it.campus} · ${it.building} ${it.room} · 每 ${it.pollIntervalMinutes} 分钟"
                     },
                 onBack = onBack,
                 actions = {
+                    if (isHomeMode) {
+                        onAdd?.let {
+                            IconButton(onClick = it) {
+                                Icon(Icons.Outlined.Add, contentDescription = "添加宿舍")
+                            }
+                        }
+                        IconButton(
+                            onClick = viewModel::collectNow,
+                            enabled = session != null && activeWork == null,
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "立即采集")
+                        }
+                    }
                     if (target != null) {
                         IconButton(onClick = onEdit) {
                             Icon(Icons.Outlined.Edit, contentDescription = "编辑宿舍配置")
@@ -116,12 +142,10 @@ fun RoomDetailScreen(
             EmptyBlock("找不到该宿舍", Modifier.padding(padding))
             return@Scaffold
         }
-        val flow = remember(target.key) { viewModel.readings(target.key) }
-        val readings by flow.collectAsStateWithLifecycle()
         val latestMap by viewModel.latestReadings.collectAsStateWithLifecycle()
-        val latest = latestMap[target.key] ?: readings.lastOrNull()
-        var days by rememberSaveable(target.key) { mutableIntStateOf(0) }
-        val lookbackDays = if (days == 0) 0 else maxOf(days, 30)
+        val latest = latestMap[target.key]
+        var days by rememberSaveable(target.key) { mutableIntStateOf(30) }
+        val lookbackDays = if (days == 0) 0 else maxOf(days, dailyUsageDays, 30)
         val chartFlow =
             remember(target.key, lookbackDays) { viewModel.chartReadings(target.key, lookbackDays) }
         val chartReadings by chartFlow.collectAsStateWithLifecycle()
@@ -136,24 +160,80 @@ fun RoomDetailScreen(
             remember(days) {
                 if (days > 0) System.currentTimeMillis() / 1_000L - days * 86_400L else 0L
             }
-        val visibleReadings =
-            remember(readings, cutoff) {
-                if (cutoff == 0L) readings else readings.filter { it.epoch >= cutoff }
-            }
-        val recentReadings =
-            remember(visibleReadings, recentReadingLimit) {
-                visibleReadings.takeLast(recentReadingLimit).reversed()
-            }
         val filteredChart =
             remember(chartReadings, cutoff) {
                 if (cutoff == 0L) chartReadings else chartReadings.filter { it.epoch >= cutoff }
             }
+        val dailyList =
+            remember(summary.daily, dailyUsageDays) {
+                summary.daily
+                    .filter { it.intervals > 0 || it.rechargeKwh > 0.01 }
+                    .takeLast(dailyUsageDays)
+                    .reversed()
+            }
+        val meterFields =
+            remember(latestDetail) {
+                latestDetail?.show
+                    ?.filterKeys { key -> !key.contains("剩余") }
+                    .orEmpty()
+            }
+        val today = remember { LocalDate.now() }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (isHomeMode && session == null) {
+                item(key = "offline") {
+                    InfoBanner(
+                        text = "离线模式：本机历史仍可查看；采集、订单和充值需要登录。",
+                        action = {
+                            TextButton(onClick = viewModel::requestLogin) {
+                                Text("登录", maxLines = 1, softWrap = false)
+                            }
+                        },
+                    )
+                }
+            }
+            if (isHomeMode && (activeWork != null || collection.failed > 0 || collection.error.isNotBlank())) {
+                item(key = "collection-status") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (activeWork?.state == WorkInfo.State.RUNNING) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                        InfoBanner(
+                            text =
+                                when (activeWork?.state) {
+                                    WorkInfo.State.RUNNING -> "正在采集宿舍余额，请稍候"
+                                    WorkInfo.State.ENQUEUED,
+                                    WorkInfo.State.BLOCKED -> "采集已排队，等待网络或系统调度"
+                                    else -> "最近采集存在失败：成功 ${collection.success}，失败 ${collection.failed}"
+                                },
+                            containerColor =
+                                if (collection.error.isNotBlank() || collection.failed > 0) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                            contentColor =
+                                if (collection.error.isNotBlank() || collection.failed > 0) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                        )
+                        if (collection.error.isNotBlank()) {
+                            Text(
+                                text = collection.error,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "hero", contentType = "hero") {
                 val balance = latest?.surplusCharge
                 val low = balance != null && balance <= target.lowBalanceThreshold
@@ -234,7 +314,7 @@ fun RoomDetailScreen(
                                 color = content,
                             )
                             DetailMetric(
-                                label = "14 日日均",
+                                label = "预测日均",
                                 value = "${formatBalance(summary.averageDailyKwh)} kWh",
                                 color = content,
                             )
@@ -247,6 +327,7 @@ fun RoomDetailScreen(
                     }
                 }
             }
+
             item(key = "actions") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -257,17 +338,28 @@ fun RoomDetailScreen(
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
                         Icon(Icons.Outlined.ShoppingCart, contentDescription = null)
-                        Text("充值", modifier = Modifier.padding(start = 8.dp))
+                        Text(
+                            "校园卡充值",
+                            modifier = Modifier.padding(start = 8.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                     OutlinedButton(
                         onClick = onOpenTable,
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.List, contentDescription = null)
-                        Text("完整明细", modifier = Modifier.padding(start = 8.dp))
+                        Text(
+                            "原始读数",
+                            modifier = Modifier.padding(start = 8.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
+
             item(key = "range-filters", contentType = "filters") {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -282,11 +374,12 @@ fun RoomDetailScreen(
                     }
                 }
             }
+
             item(key = "chart", contentType = "chart") {
                 Panel {
                     SectionHeading(
                         title = "剩余电量趋势",
-                        supportingText = "实线为历史读数，虚线按近期日均耗电推算，点按可查看单点",
+                        supportingText = "实线为历史读数，虚线按 EWMA 日耗推算，点按查看单点",
                     )
                     Spacer(Modifier.height(8.dp))
                     BalanceChart(
@@ -296,6 +389,7 @@ fun RoomDetailScreen(
                     )
                 }
             }
+
             if (summary.daily.isNotEmpty()) {
                 item(key = "daily-bar", contentType = "chart") {
                     Panel {
@@ -311,168 +405,111 @@ fun RoomDetailScreen(
                     }
                 }
             }
+
             item(key = "metrics", contentType = "metrics") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile(
-                            label = "窗口采样",
-                            value = "${visibleReadings.size} 条",
-                            supportingText = "总计 ${summary.sampleCount} 条图表点",
-                            modifier = Modifier.weight(1f),
-                        )
-                        MetricTile(
-                            label = "电表总用电",
-                            value = latest?.totalUsage?.let { "${formatBalance(it)} kWh" } ?: "—",
+                            label = "今日已用电",
+                            value = "${formatBalance(summary.todayConsumptionKwh)} kWh",
                             supportingText =
-                                latest?.let { "更新于 ${formatTime(it.epoch)}" } ?: "尚未采集",
+                                summary.yesterdayConsumptionKwh?.let {
+                                    "昨日 ${formatBalance(it)} kWh"
+                                } ?: "按有效区间推算",
                             modifier = Modifier.weight(1f),
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile(
-                            label = "昼夜平均功率",
+                            label = "昼夜均功率",
                             value = formatPowerKw(summary.daytimePowerKw),
                             supportingText = "夜间 ${formatPowerKw(summary.nighttimePowerKw)}",
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile(
                             label = "本周期已耗",
                             value = "${formatBalance(summary.consumptionSinceRechargeKwh)} kWh",
                             supportingText =
                                 if (summary.rechargeCount > 0) {
-                                    "距充值 ${summary.daysSinceRecharge ?: "—"} 天 · 共 ${summary.rechargeCount} 次"
+                                    "距充值 ${summary.daysSinceRecharge ?: "—"} 天"
                                 } else {
-                                    "窗口内未检测到充值跳变"
+                                    "窗口内未见充值"
                                 },
                             modifier = Modifier.weight(1f),
                         )
-                    }
-                    if (summary.peakDaily != null || summary.peakPowerKw != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MetricTile(
-                                label = "峰值日用电",
-                                value =
-                                    summary.peakDaily?.let {
-                                        "${formatBalance(it.consumptionKwh)} kWh"
-                                    } ?: "—",
-                                supportingText =
-                                    summary.peakDaily?.day?.format(DETAIL_SHORT_DAY)?.let {
-                                        "发生于 $it"
-                                    },
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = "区间峰值功率",
-                                value = formatPowerKw(summary.peakPowerKw),
-                                supportingText = "均值 ${formatPowerKw(summary.averagePowerKw)}",
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        MetricTile(
+                            label = "峰值日消耗",
+                            value =
+                                summary.peakDaily?.let {
+                                    "${formatBalance(it.consumptionKwh)} kWh"
+                                } ?: "—",
+                            supportingText =
+                                summary.peakDaily?.day?.format(DETAIL_SHORT_DAY)?.let {
+                                    "$it · 峰 ${formatPowerKw(summary.peakPowerKw)}"
+                                } ?: "均值 ${formatPowerKw(summary.averagePowerKw)}",
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
-            val latestShow = latestDetail?.show.orEmpty()
-            if (latestShow.isNotEmpty()) {
+
+            if (meterFields.isNotEmpty()) {
                 item(key = "meter-fields", contentType = "meter-fields") {
                     Panel {
-                        SectionHeading(
-                            title = "最新电表原始指标",
-                            supportingText = latestDetail?.let { "采集于 ${formatFullDateTime(it.epoch)}" },
-                        )
+                        SectionHeading(title = "电表读数信息")
                         Spacer(Modifier.height(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            latestShow.forEach { (label, value) ->
+                            meterFields.forEach { (label, value) ->
                                 KeyValueRow(label = label, value = value.ifBlank { "—" })
                             }
                         }
                     }
                 }
             }
-            item(key = "recent-header", contentType = "section-header") {
+
+            item(key = "daily-usage-header", contentType = "section-header") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "最近读数（${recentReadings.size} 条）",
+                        text = "每日消耗（近 ${dailyList.size} 天）",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.semantics { heading() },
                     )
-                    TextButton(onClick = onOpenTable) { Text("查看全部") }
+                    if (summary.averageDailyKwh > 0.01) {
+                        StatusPill(
+                            text = "日均 ${formatBalance(summary.averageDailyKwh)} kWh",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
                 }
             }
-            if (recentReadings.isEmpty()) {
-                item(key = "empty-readings", contentType = "empty") {
-                    EmptyBlock("当前范围内暂无读数")
+
+            if (dailyList.isEmpty()) {
+                item(key = "empty-daily", contentType = "empty") {
+                    EmptyBlock("积累相邻读数后将按天汇总每日消耗")
                 }
             } else {
-                itemsIndexed(
-                    items = recentReadings,
-                    key = { _, item -> "recent-${item.id}" },
-                    contentType = { _, _ -> "recent-reading" },
-                ) { index, reading ->
-                    val previous = recentReadings.getOrNull(index + 1)
-                    val delta =
-                        if (previous?.surplusCharge != null && reading.surplusCharge != null) {
-                            reading.surplusCharge - previous.surplusCharge
-                        } else {
-                            null
-                        }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surface,
-                        border =
-                            BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                            ),
-                    ) {
-                        Row(
-                            modifier =
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = formatFullDateTime(reading.epoch),
-                                    style =
-                                        MaterialTheme.typography.bodyMedium.copy(
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                )
-                                Text(
-                                    text =
-                                        buildString {
-                                            append("总用电 ${formatBalance(reading.totalUsage)} kWh")
-                                            if (delta != null) {
-                                                append(" · 较上次 ${formatSigned(delta)}")
-                                            }
-                                        },
-                                    style =
-                                        MaterialTheme.typography.labelSmall.copy(
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = "${formatBalance(reading.surplusCharge)} kWh",
-                                style =
-                                    MaterialTheme.typography.titleSmall.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                items(
+                    items = dailyList,
+                    key = { "daily-${it.day}" },
+                    contentType = { "daily-usage" },
+                ) { dayItem ->
+                    DailyUsageRow(
+                        item = dayItem,
+                        today = today,
+                        isHigh =
+                            summary.averageDailyKwh > 0.01 &&
+                                dayItem.consumptionKwh > summary.averageDailyKwh * 1.2,
+                    )
                 }
             }
         }
     }
+
     if (confirmDelete && target != null) {
         AlertDialog(
             onDismissRequest = { if (!deleting) confirmDelete = false },
@@ -502,7 +539,7 @@ fun RoomDetailScreen(
                                     .deleteTarget(target)
                                     .onSuccess {
                                         confirmDelete = false
-                                        onBack()
+                                        onBack?.invoke()
                                     }
                                     .onFailure { deleteError = it.message ?: "删除失败" }
                             } finally {
@@ -520,6 +557,106 @@ fun RoomDetailScreen(
         )
     }
 }
+
+@Composable
+private fun DailyUsageRow(
+    item: DailyUsage,
+    today: LocalDate,
+    isHigh: Boolean,
+) {
+    val dateLabel =
+        buildString {
+            append(item.day.format(DETAIL_SHORT_DAY))
+            append(" · ")
+            append(
+                when (item.day) {
+                    today -> "今天"
+                    today.minusDays(1) -> "昨天"
+                    else -> chineseWeekday(item.day.dayOfWeek)
+                }
+            )
+        }
+    val subText =
+        buildString {
+            append(item.averagePowerKw?.let { "均 ${formatPowerKw(it)}" } ?: "无有效功率")
+            if (item.coveredSeconds in 1L..(18L * 3_600L)) {
+                append(" · 统计 ${String.format(Locale.US, "%.1f", item.coveredSeconds / 3_600.0)}h")
+            }
+            if (item.rechargeKwh > 0.01) {
+                append(" · 充值 +${formatBalance(item.rechargeKwh)} kWh")
+            }
+        }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border =
+            BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = dateLabel,
+                    style =
+                        MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                )
+                Text(
+                    text = subText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color =
+                        if (item.rechargeKwh > 0.01) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "${formatBalance(item.consumptionKwh)} kWh",
+                    style =
+                        MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    color =
+                        if (isHigh) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    maxLines = 1,
+                )
+                item.endBalance?.let { bal ->
+                    Text(
+                        text = "期末余 ${formatBalance(bal)} kWh",
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun chineseWeekday(dayOfWeek: DayOfWeek): String =
+    when (dayOfWeek) {
+        DayOfWeek.MONDAY -> "周一"
+        DayOfWeek.TUESDAY -> "周二"
+        DayOfWeek.WEDNESDAY -> "周三"
+        DayOfWeek.THURSDAY -> "周四"
+        DayOfWeek.FRIDAY -> "周五"
+        DayOfWeek.SATURDAY -> "周六"
+        DayOfWeek.SUNDAY -> "周日"
+    }
 
 @Composable
 private fun DetailMetric(label: String, value: String, color: Color) {

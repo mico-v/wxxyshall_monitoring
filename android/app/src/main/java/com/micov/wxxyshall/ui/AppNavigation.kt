@@ -260,14 +260,24 @@ private fun MainNavigation(
         scope.launch { mainPager.animateScrollToPage(0) }
     }
     val biometric = remember(activity) { BiometricAuth(activity) }
+    val homeTargets by viewModel.targets.collectAsStateWithLifecycle()
 
-    LaunchedEffect(warmDeepLink) {
+    LaunchedEffect(warmDeepLink, homeTargets) {
         val uri = warmDeepLink ?: return@LaunchedEffect
         if (uri.scheme == "wxxyshall" && uri.host == "room") {
             val campus = uri.getQueryParameter("campus").orEmpty()
             val building = uri.getQueryParameter("building").orEmpty()
             val room = uri.getQueryParameter("room").orEmpty()
-            if (campus.isNotBlank() && building.isNotBlank() && room.isNotBlank()) {
+            val single = homeTargets.singleOrNull()
+            if (
+                single != null &&
+                    single.campus == campus &&
+                    single.building == building &&
+                    single.room == room
+            ) {
+                mainPager.scrollToPage(0)
+                navController.popBackStack(Routes.HOME, inclusive = false)
+            } else if (campus.isNotBlank() && building.isNotBlank() && room.isNotBlank()) {
                 navController.navigate(Routes.room(campus, building, room)) {
                     launchSingleTop = true
                 }
@@ -392,32 +402,58 @@ private fun MainNavigation(
                         composable(Routes.HOME) {
                             MainTabPager(mainPager, Modifier.fillMaxSize()) { page ->
                                 when (page) {
-                                    0 ->
-                                        DashboardScreen(
-                                            viewModel = viewModel,
-                                            onRoom = { target ->
-                                                navController.navigate(
-                                                    Routes.room(
-                                                        target.campus,
-                                                        target.building,
-                                                        target.room,
-                                                    )
+                                    0 -> {
+                                        val singleDorm = homeTargets.singleOrNull()
+                                        if (singleDorm != null) {
+                                            com.micov.wxxyshall.ui.theme.DormThemeOverride(
+                                                singleDorm.colorHex
+                                            ) {
+                                                RoomDetailScreen(
+                                                    viewModel = viewModel,
+                                                    target = singleDorm,
+                                                    onBack = null,
+                                                    onEdit = {
+                                                        navController.navigate(
+                                                            Routes.editRoom(singleDorm.key)
+                                                        )
+                                                    },
+                                                    onRecharge = {
+                                                        navController.navigate(
+                                                            Routes.recharge(
+                                                                singleDorm.campus,
+                                                                singleDorm.building,
+                                                                singleDorm.room,
+                                                            )
+                                                        )
+                                                    },
+                                                    onOpenTable = {
+                                                        navController.navigate(
+                                                            Routes.readings(singleDorm.key)
+                                                        )
+                                                    },
+                                                    onAdd = {
+                                                        navController.navigate(Routes.editRoom())
+                                                    },
                                                 )
-                                            },
-                                            onRecharge = { target ->
-                                                navController.navigate(
-                                                    Routes.recharge(
-                                                        target.campus,
-                                                        target.building,
-                                                        target.room,
+                                            }
+                                        } else {
+                                            DashboardScreen(
+                                                viewModel = viewModel,
+                                                onRoom = { target ->
+                                                    navController.navigate(
+                                                        Routes.room(
+                                                            target.campus,
+                                                            target.building,
+                                                            target.room,
+                                                        )
                                                     )
-                                                )
-                                            },
-                                            onHistory = { target ->
-                                                navController.navigate(Routes.readings(target.key))
-                                            },
-                                            onAdd = { navController.navigate(Routes.editRoom()) },
-                                        )
+                                                },
+                                                onAdd = {
+                                                    navController.navigate(Routes.editRoom())
+                                                },
+                                            )
+                                        }
+                                    }
                                     1 ->
                                         OrdersScreen(
                                             viewModel = viewModel,

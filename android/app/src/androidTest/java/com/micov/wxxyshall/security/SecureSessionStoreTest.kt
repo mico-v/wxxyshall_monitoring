@@ -31,4 +31,27 @@ class SecureSessionStoreTest {
             store.clear()
         }
     }
+
+    @Test
+    fun supportsMultiAccountSaveSwitchAndRemove() = runBlocking {
+        val store = SecureSessionStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        val now = System.currentTimeMillis() / 1000
+        val first = SchoolSession("tok-a", expiresIn = 3600, loginTime = now, sno = "2023001")
+        val second = SchoolSession("tok-b", expiresIn = 3600, loginTime = now, sno = "2023002")
+        try {
+            store.save(first)
+            store.save(second)
+            assertEquals("2023002", store.load()?.sno)
+            assertTrue(store.switchAccount("2023001"))
+            assertEquals("2023001", store.load()?.sno)
+            store.disconnectActive()
+            assertNull(store.load())
+            assertTrue(store.switchAccount("2023002"))
+            assertEquals("2023002", store.load()?.sno)
+            store.removeAccount("2023002")
+            assertEquals("2023001", store.load()?.sno)
+        } finally {
+            store.clear()
+        }
+    }
 }
