@@ -90,7 +90,10 @@ for artifact in "$@"; do
     exit 1
   fi
 
-  curl --http1.1 --fail-with-body --silent --show-error \
+  response_file="$temp_dir/artifact-response.json"
+  headers_file="$temp_dir/artifact-response.headers"
+  status_file="$temp_dir/artifact-response.status"
+  if ! curl --http1.1 --fail-with-body --silent --show-error \
     --connect-timeout 15 --max-time 600 \
     --retry 3 --retry-delay 2 --retry-connrefused --retry-all-errors \
     --request PUT \
@@ -98,8 +101,17 @@ for artifact in "$@"; do
     --header "Content-Type: $content_type" \
     --header "Expect:" \
     --header "X-Wxxyshall-SHA256: $sha256" \
+    --output "$response_file" \
+    --dump-header "$headers_file" \
+    --write-out '%{http_code}' \
     --upload-file "$artifact" \
-    "$endpoint/v1/admin/releases/$component/$tag/$name" >/dev/null
+    "$endpoint/v1/admin/releases/$component/$tag/$name" >"$status_file"; then
+    printf 'Release artifact upload failed for %s (HTTP %s)\n' \
+      "$name" "$(cat "$status_file")" >&2
+    cat "$headers_file" >&2
+    cat "$response_file" >&2
+    exit 1
+  fi
 
   jq -nc \
     --arg name "$name" \
@@ -138,14 +150,26 @@ jq -n \
     + (if $version_code == "" then {} else {versionCode: ($version_code | tonumber)} end)
   ' >"$temp_dir/manifest.json"
 
-curl --http1.1 --fail-with-body --silent --show-error \
+response_file="$temp_dir/manifest-response.json"
+headers_file="$temp_dir/manifest-response.headers"
+status_file="$temp_dir/manifest-response.status"
+if ! curl --http1.1 --fail-with-body --silent --show-error \
   --connect-timeout 15 --max-time 60 \
   --retry 3 --retry-delay 2 --retry-connrefused --retry-all-errors \
   --request PUT \
   --header "Authorization: Bearer $token" \
   --header "Content-Type: application/json" \
   --header "Expect:" \
+  --output "$response_file" \
+  --dump-header "$headers_file" \
+  --write-out '%{http_code}' \
   --upload-file "$temp_dir/manifest.json" \
-  "$endpoint/v1/admin/releases/$component" >/dev/null
+  "$endpoint/v1/admin/releases/$component" >"$status_file"; then
+  printf 'Release manifest publish failed for %s (HTTP %s)\n' \
+    "$component" "$(cat "$status_file")" >&2
+  cat "$headers_file" >&2
+  cat "$response_file" >&2
+  exit 1
+fi
 
 echo "Published $component $tag to $endpoint"
