@@ -1,0 +1,2 @@
+# Local development only. Use a long random value, e.g. openssl rand -hex 32.
+RELEASE_ADMIN_TOKEN=replace-with-a-random-development-token

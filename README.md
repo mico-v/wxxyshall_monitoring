@@ -1,16 +1,17 @@
 # 宿舍电费监控 (`wxxyshall_monitoring`)
 
-面向高校校园宿舍电费的余额采集、用电分析、低余额提醒与校园卡充值工具，提供 **纯本地 Android 客户端** 与 **单二进制 Go 服务端（含 Web 仪表盘 / PWA / Windows 托盘）** 两种独立形态，按需任选。
+面向高校校园宿舍电费的余额采集、用电分析、低余额提醒与校园卡充值工具，提供 **本地优先 Android 客户端** 与 **单二进制 Go 服务端（含 Web 仪表盘 / PWA / Windows 托盘）** 两种独立形态，按需任选。
 
 - 项目地址：[github.com/mico-v/wxxyshall_monitoring](https://github.com/mico-v/wxxyshall_monitoring)
 - 作者主页：[github.com/mico-v](https://github.com/mico-v)
 - 下载发行版：[GitHub Releases](https://github.com/mico-v/wxxyshall_monitoring/releases)
+- 官方更新与分析端点：[wxxyshall.mioc.cc](https://wxxyshall.mioc.cc/health)
 
 ## 两种使用方式对比
 
 | 维度 | Android 客户端（`android/`） | Go 服务端 + Web/Windows（`cmd/elec`） |
 |---|---|---|
-| 部署方式 | 安装单个 APK，纯本地直连学校接口 | 单二进制部署至 Linux systemd 或 Windows 系统托盘 |
+| 部署方式 | 安装单个 APK，宿舍数据本地直连学校接口 | 单二进制部署至 Linux systemd 或 Windows 系统托盘 |
 | 依赖要求 | Android 8.0+，无需服务器 | Linux amd64/arm64 或 Windows amd64，内置前端与 SQLite |
 | 后台采集 | WorkManager（最短 15 分钟周期） | 进程内精确定时循环 + 严格速率限制 |
 | 用电分析 | 本地推算日均/昼夜功率/峰谷日/续航与警戒预测、交互图表 | Web 仪表盘、SSE 实时推送、历史明细与 PWA 离线缓存 |
@@ -37,14 +38,14 @@
 
 ## Android 客户端
 
-`android/` 为纯本地 Kotlin + Jetpack Compose Material 3 客户端，不依赖 Go 服务：
+`android/` 为本地优先的 Kotlin + Jetpack Compose Material 3 客户端，宿舍数据不依赖 Go 服务：
 
 - **多账号管理、双模式登录与跨端凭证共享**：支持保存与快速切换多个加密学校账号（自动隔离订单与校园卡缓存）；除密码登录外，支持导入 Go Web 服务端 `token.json` / 浏览器 Cookie / Bearer Token 及导出凭证，与服务端共享同一会话不互踢。
 - **自适应首页、每日消耗与 EWMA 预测**：多宿舍时首页以双列卡片或单列列表展示并内置末位「添加宿舍」卡片，单宿舍时直达详情页；详情页按零点拆分展示每日消耗列表，后台采用 7 天断档守恒与 14 日 EWMA（半衰期 3.5 天）续航预测；支持单宿舍独立配色。
 - **原生桌面小组件**：支持主屏幕添加多个「宿舍电费」小组件并分别绑定不同宿舍，直接复用本地 Room 读数、续航预测与宿舍独立配色（零额外请求、无高频精确闹钟），满足 WCAG 4.5:1 对比度，点击复用 `singleTop` 主界面直达详情。
 - **高效本地存储与可搜索配置**：Room SQLite 持久化历史读数，支持 Paging 3 分页明细、展开全部学校字段与 CSV 导出；校区/楼栋/房间支持即时关键字搜索。
 - **订单、校园卡充值与一卡通只读账单**：按账号本地缓存订单实现秒开，支持随机安全键盘与生物识别验证；底部独立「校园卡」分栏串行查询一卡通余额、月度收支、每日消费柱状图、分类构成与分页流水。
-- **分层去重设置、颜色轮盘、预测评估诊断与安全更新**：设置采用清晰的一级列表进入二级子界面（账号 / 外观 / 配置 / 安全 / 调试，底部独立「关于与项目信息」）；支持 Android 12+ 壁纸取色、OLED 纯黑暗色及弹出式颜色轮盘（带 HEX 输入）；Debug 支持按页面独立帧统计与可选匿名预测回测 ZIP 导出；内置经 SHA-256 与签名证书核验的 GitHub Release 检查更新。
+- **分层去重设置、颜色轮盘、预测评估诊断与安全更新**：设置采用清晰的一级列表进入二级子界面（账号 / 外观 / 配置 / 安全 / 调试，底部独立「关于与项目信息」）；支持 Android 12+ 壁纸取色、OLED 纯黑暗色及弹出式颜色轮盘（带 HEX 输入）；Debug 支持按页面独立帧统计与可选匿名预测回测 ZIP 导出，并可在用户确认后上传匿名分析包至 Cloudflare R2；内置优先查询 wxxyshall.mioc.cc、失败回退 GitHub Releases 的更新器，下载后核验 SHA-256 与签名证书。
 
 构建要求 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0：
 
@@ -121,7 +122,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
   go build -ldflags='-H=windowsgui' -o elec-windows-amd64.exe ./cmd/elec
 ```
 
-CI/CD 与按组件自动发布说明见 [`docs/CI_CD.md`](docs/CI_CD.md)。服务端无自动更新功能，升级由管理员替换二进制并重启完成；Android 客户端支持在「关于与项目信息」页手动检查 GitHub Releases 并校验 SHA-256 与签名证书后安装。
+CI/CD 与按组件自动发布说明见 [`docs/CI_CD.md`](docs/CI_CD.md)。服务端发行版会同步到 `wxxyshall.mioc.cc`，当前升级仍由管理员替换二进制并重启完成；Android 客户端在「关于与项目信息」页优先检查官方端点并回退 GitHub Releases，校验 SHA-256 与签名证书后安装。Cloudflare Worker/R2 配置见 [`cloudflare/README.md`](cloudflare/README.md)。
 
 ---
 
@@ -286,7 +287,8 @@ git diff --exit-code -- android/app/schemas
 ### 项目结构
 
 ```text
-android/           纯本地 Android 客户端（Kotlin + Jetpack Compose Material 3）
+android/           本地优先 Android 客户端（Kotlin + Jetpack Compose Material 3）
+cloudflare/        wxxyshall.mioc.cc Worker、R2 分发与匿名分析接收端点
 cmd/elec/          Go CLI、systemd/Windows 安装器、HTTP 服务和定时循环
 internal/collector 统一定时/单间/批量采集与并发边界
 internal/charge/   学校接口客户端及错误处理

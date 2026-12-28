@@ -35,6 +35,7 @@ import com.micov.wxxyshall.domain.monthKey
 import com.micov.wxxyshall.domain.parseMonthKey
 import com.micov.wxxyshall.widget.DormWidgetAppearance
 import com.micov.wxxyshall.widget.DormWidgetUpdater
+import com.micov.wxxyshall.work.hasDueTargets
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -210,8 +211,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (next != null && next.accessToken != previous?.accessToken) {
                     container.pendingPaymentRepository.recoverInterrupted(next.sno)
                     container.resetAuthAlert()
-                    syncCollectionSchedule()
-                    container.scheduler.collectNow(force = false)
+                    syncCollectionSchedule(collectDue = true)
                     // Read-only reconciliation; never replays a payment during recovery.
                     viewModelScope.launch {
                         container.pendingPaymentRepository
@@ -414,13 +414,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun syncCollectionSchedule() {
-        val minPoll =
+    private suspend fun syncCollectionSchedule(collectDue: Boolean = false) {
+        val targets =
             withContext(Dispatchers.IO) {
-                container.targetRepository.all().minOfOrNull { it.pollIntervalMinutes }
-            } ?: com.micov.wxxyshall.domain.DEFAULT_POLL_INTERVAL_MINUTES
+                container.targetRepository.all()
+            }
+        val minPoll =
+            targets.minOfOrNull { it.pollIntervalMinutes }
+                ?: com.micov.wxxyshall.domain.DEFAULT_POLL_INTERVAL_MINUTES
         if (_session.value != null) {
             container.scheduler.schedule(minPoll)
+            if (collectDue && hasDueTargets(targets, System.currentTimeMillis())) {
+                container.scheduler.collectNow(force = false)
+            }
         }
     }
 
@@ -592,8 +598,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             container.targetRepository.delete(existing.key)
         }
         DormWidgetUpdater.enqueueLocalRefresh(getApplication())
-        syncCollectionSchedule()
-        container.scheduler.collectNow(force = false)
+        syncCollectionSchedule(collectDue = true)
         saved
     }
 

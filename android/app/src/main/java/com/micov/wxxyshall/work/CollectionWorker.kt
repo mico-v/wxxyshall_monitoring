@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.micov.wxxyshall.WxxyshallApp
+import com.micov.wxxyshall.collector.hasChangesToPublish
 
 class CollectionWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
@@ -23,7 +24,7 @@ class CollectionWorker(appContext: Context, params: WorkerParameters) :
                 } else {
                     app.container.collector.collectDue()
                 }
-            if (!result.busy) {
+            if (result.hasChangesToPublish()) {
                 app.container.collectionStatus.record(result)
                 com.micov.wxxyshall.widget.DormWidgetUpdater.refreshAllFromLocal(applicationContext)
             }

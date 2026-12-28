@@ -1,0 +1,23 @@
+{
+  "name": "wxxyshall-edge",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.29.2",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "cf build",
+    "dev": "cf dev",
+    "deploy": "cf deploy",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "cf workers types && tsc"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "cf": "1.4.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

@@ -11,7 +11,11 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.micov.wxxyshall.domain.DEFAULT_POLL_INTERVAL_MINUTES
 import com.micov.wxxyshall.domain.MIN_POLL_INTERVAL_MINUTES
+import com.micov.wxxyshall.domain.Target
 import java.util.concurrent.TimeUnit
+
+internal fun hasDueTargets(targets: List<Target>, now: Long): Boolean =
+    targets.any { it.nextDueAt <= now }
 
 class CollectionScheduler(private val context: Context) {
     private val workManager = WorkManager.getInstance(context)

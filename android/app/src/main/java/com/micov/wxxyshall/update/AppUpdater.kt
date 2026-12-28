@@ -15,6 +15,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -31,6 +32,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 internal const val UPDATE_REPOSITORY = "mico-v/wxxyshall_monitoring"
+internal const val OFFICIAL_UPDATE_ORIGIN = "https://wxxyshall.mioc.cc"
+internal const val OFFICIAL_ANDROID_UPDATE_URL = "$OFFICIAL_UPDATE_ORIGIN/v1/updates/android"
+private const val OFFICIAL_UPDATE_HOST = "wxxyshall.mioc.cc"
 private const val PRODUCTION_PACKAGE_NAME = "com.micov.wxxyshall"
 private const val MAX_METADATA_BYTES = 256 * 1024L
 private const val MAX_APK_BYTES = 150L * 1024L * 1024L
@@ -44,6 +48,9 @@ private val ALLOWED_GITHUB_HOSTS =
         "release-assets.githubusercontent.com",
         "githubusercontent.com",
     )
+private val ALLOWED_DOWNLOAD_HOSTS = ALLOWED_GITHUB_HOSTS + OFFICIAL_UPDATE_HOST
+private val OFFICIAL_ANDROID_ARTIFACT_PATH =
+    Regex("^/downloads/releases/android/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.apk$")
 
 data class ReleaseUpdateInfo(
     val tagName: String,
@@ -121,12 +128,37 @@ internal fun isAllowedGitHubReleaseUrl(
                 uri.host == "github.com" &&
                 uri.userInfo == null &&
                 uri.port == -1 &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null &&
                 uri.rawPath != null &&
                 uri.rawPath.startsWith(prefix) &&
                 !uri.rawPath.contains("..") &&
                 !uri.rawPath.contains('%')
         }
         .getOrDefault(false)
+
+internal fun isAllowedOfficialUpdateUrl(
+    value: String,
+    asset: Boolean,
+    repository: String = UPDATE_REPOSITORY,
+): Boolean {
+    if (isAllowedGitHubReleaseUrl(value, asset, repository)) return true
+    if (!asset) return false
+    return runCatching {
+            val uri = URI(value)
+            uri.scheme == "https" &&
+                uri.host == OFFICIAL_UPDATE_HOST &&
+                uri.userInfo == null &&
+                uri.port == -1 &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null &&
+                uri.rawPath != null &&
+                OFFICIAL_ANDROID_ARTIFACT_PATH.matches(uri.rawPath) &&
+                !uri.rawPath.contains("..") &&
+                !uri.rawPath.contains('%')
+        }
+        .getOrDefault(false)
+}
 
 /** Extracts the 64-hex SHA-256 for [apkName] from a `sha256sum`-formatted text file. */
 internal fun parseSha256FromSums(sumsText: String, apkName: String): String? {
@@ -147,11 +179,12 @@ internal fun parseSha256FromSums(sumsText: String, apkName: String): String? {
 }
 
 /**
- * Queries official GitHub Releases for [UPDATE_REPOSITORY], downloads the signed APK while
- * verifying its SHA-256 digest, and validates package identity, signing certificate fingerprints,
- * and monotonic `versionCode` before handing off to the system package installer.
+ * Queries the official distribution endpoint first and falls back to GitHub Releases, downloads the
+ * signed APK while verifying its SHA-256 digest, and validates package identity, signing certificate
+ * fingerprints, and monotonic `versionCode` before handing off to the system package installer.
  */
-class GitHubReleaseUpdater(
+class ReleaseUpdater(
+    private val updateManifestUrl: String? = OFFICIAL_ANDROID_UPDATE_URL,
     private val latestReleaseApiUrl: String =
         "https://api.github.com/repos/$UPDATE_REPOSITORY/releases/latest",
     private val repository: String = UPDATE_REPOSITORY,
@@ -159,140 +192,255 @@ class GitHubReleaseUpdater(
     private val client: OkHttpClient = defaultClient(),
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
-    suspend fun fetchLatest(userAgentVersion: String = "0.7.0"): ReleaseUpdateInfo? =
+    suspend fun fetchLatest(userAgentVersion: String = "0.7.1"): ReleaseUpdateInfo? =
         withContext(Dispatchers.IO) {
-            val request =
-                Request.Builder()
-                    .url(latestReleaseApiUrl)
-                    .get()
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "WxxyshallAndroid/$userAgentVersion")
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                    .build()
-            val body =
-                client.newCall(request).execute().use { response ->
-                    when (response.code) {
-                        404 -> return@withContext null
-                        403, 429 -> throw IOException("GitHub 更新检查过于频繁，请稍后再试")
-                        200 -> {
-                            val source = response.body?.source() ?: throw IOException("更新服务返回空响应")
-                            if (source.request(MAX_METADATA_BYTES + 1)) {
-                                throw IOException("更新元数据超出大小限制")
-                            }
-                            response.body?.string().orEmpty()
-                        }
-                        else -> throw IOException("暂时无法连接 GitHub 更新服务（HTTP ${response.code}）")
+            coroutineContext.ensureActive()
+            if (updateManifestUrl != null) {
+                try {
+                    fetchOfficialManifest(updateManifestUrl, userAgentVersion)?.let {
+                        return@withContext it
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Older releases or a temporary endpoint outage fall back to GitHub Releases.
                 }
-            val root =
-                runCatching { json.parseToJsonElement(body) as JsonObject }
-                    .getOrElse { throw IOException("更新元数据格式无效") }
-            if (root.bool("draft") || root.bool("prerelease")) {
-                return@withContext null
             }
-            val tagName = root.str("tag_name")
-            if (compareStableVersions(tagName, "0.0.0") == null) {
-                throw IOException("远端版本号格式暂不可识别：$tagName")
+            fetchGitHubLatest(userAgentVersion)
+        }
+
+    private fun fetchOfficialManifest(
+        manifestUrl: String,
+        userAgentVersion: String,
+    ): ReleaseUpdateInfo? {
+        val request =
+            Request.Builder()
+                .url(manifestUrl)
+                .get()
+                .header("Accept", "application/json")
+                .header("User-Agent", "WxxyshallAndroid/$userAgentVersion")
+                .build()
+        val body =
+            client.newCall(request).execute().use { response ->
+                when (response.code) {
+                    404 -> return null
+                    403, 429 -> throw IOException("官方更新服务请求过于频繁，请稍后再试")
+                    200 -> {
+                        val source = response.body?.source() ?: throw IOException("更新服务返回空响应")
+                        if (source.request(MAX_METADATA_BYTES + 1)) {
+                            throw IOException("更新元数据超出大小限制")
+                        }
+                        response.body?.string().orEmpty()
+                    }
+                    else -> throw IOException("暂时无法连接官方更新服务（HTTP ${response.code}）")
+                }
             }
-            val htmlUrl = root.str("html_url")
-            if (!allowLoopbackForTests && !isAllowedGitHubReleaseUrl(htmlUrl, asset = false, repository = repository)) {
-                throw IOException("发布页地址不受信任")
+        val root =
+            runCatching { json.parseToJsonElement(body) as JsonObject }
+                .getOrElse { throw IOException("官方更新元数据格式无效") }
+        if (root.long("schemaVersion") != 1L || root.str("component") != "android") {
+            throw IOException("官方更新元数据版本或组件不匹配")
+        }
+        val tagName = root.str("tagName")
+        if (compareStableVersions(tagName, "0.0.0") == null) {
+            throw IOException("远端版本号格式暂不可识别：$tagName")
+        }
+        val versionName = root.str("versionName")
+        if (compareStableVersions(versionName, "0.0.0") == null) {
+            throw IOException("官方更新版本名称无效")
+        }
+        val versionCode = root.long("versionCode")?.takeIf { it > 0L }
+            ?: throw IOException("官方更新元数据缺少版本码")
+        val htmlUrl =
+            root.str("releaseUrl").ifBlank {
+                "https://github.com/$repository/releases/tag/$tagName"
+            }
+        if (
+            !allowLoopbackForTests &&
+                !isAllowedGitHubReleaseUrl(htmlUrl, asset = false, repository = repository)
+        ) {
+            throw IOException("发布页地址不受信任")
+        }
+        val artifacts =
+            (root["artifacts"] as? JsonArray)
+                .orEmpty()
+                .mapNotNull { it as? JsonObject }
+        val apkArtifact =
+            artifacts.firstOrNull {
+                val name = it.str("name")
+                name.startsWith("elec-android-", ignoreCase = true) &&
+                    name.endsWith(".apk", ignoreCase = true)
+            }
+                ?: artifacts.firstOrNull { it.str("name").endsWith(".apk", ignoreCase = true) }
+                ?: throw IOException("官方版本未提供 Android 安装包")
+        val apkName = apkArtifact.str("name").takeIf { it.isNotBlank() }
+            ?: throw IOException("官方安装包名称无效")
+        val apkUrl = apkArtifact.str("url")
+        if (
+            !apkUrl.endsWith(".apk", ignoreCase = true) ||
+                (!allowLoopbackForTests &&
+                    !isAllowedOfficialUpdateUrl(apkUrl, asset = true, repository = repository))
+        ) {
+            throw IOException("官方安装包地址不受信任")
+        }
+        val sha256 =
+            apkArtifact.str("sha256").takeIf { SHA256_REGEX.matches(it) }?.lowercase()
+                ?: throw IOException("官方安装包缺少 SHA-256")
+        val notes =
+            root
+                .str("notes")
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .take(4)
+                .joinToString("\n")
+                .take(280)
+
+        return ReleaseUpdateInfo(
+            tagName = tagName,
+            htmlUrl = htmlUrl,
+            apkUrl = apkUrl,
+            apkName = apkName,
+            versionName = versionName,
+            versionCode = versionCode,
+            sha256 = sha256,
+            notesSummary = notes,
+        )
+    }
+
+    private fun fetchGitHubLatest(userAgentVersion: String): ReleaseUpdateInfo? {
+        val request =
+            Request.Builder()
+                .url(latestReleaseApiUrl)
+                .get()
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "WxxyshallAndroid/$userAgentVersion")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .build()
+        val body =
+            client.newCall(request).execute().use { response ->
+                when (response.code) {
+                    404 -> return null
+                    403, 429 -> throw IOException("GitHub 更新检查过于频繁，请稍后再试")
+                    200 -> {
+                        val source = response.body?.source() ?: throw IOException("更新服务返回空响应")
+                        if (source.request(MAX_METADATA_BYTES + 1)) {
+                            throw IOException("更新元数据超出大小限制")
+                        }
+                        response.body?.string().orEmpty()
+                    }
+                    else -> throw IOException("暂时无法连接 GitHub 更新服务（HTTP ${response.code}）")
+                }
+            }
+        val root =
+            runCatching { json.parseToJsonElement(body) as JsonObject }
+                .getOrElse { throw IOException("更新元数据格式无效") }
+        if (root.bool("draft") || root.bool("prerelease")) {
+            return null
+        }
+        val tagName = root.str("tag_name")
+        if (compareStableVersions(tagName, "0.0.0") == null) {
+            throw IOException("远端版本号格式暂不可识别：$tagName")
+        }
+        val htmlUrl = root.str("html_url")
+        if (!allowLoopbackForTests && !isAllowedGitHubReleaseUrl(htmlUrl, asset = false, repository = repository)) {
+            throw IOException("发布页地址不受信任")
+        }
+
+        val assets =
+            (root["assets"] as? JsonArray)
+                .orEmpty()
+                .mapNotNull { it as? JsonObject }
+        val apkAsset =
+            assets.firstOrNull {
+                val name = it.str("name")
+                name.startsWith("elec-android-", ignoreCase = true) &&
+                    name.endsWith(".apk", ignoreCase = true)
+            }
+                ?: assets.firstOrNull { it.str("name").endsWith(".apk", ignoreCase = true) }
+        val apkName = apkAsset?.str("name")?.takeIf { it.isNotBlank() }
+        val apkUrl =
+            apkAsset?.str("browser_download_url")?.takeIf { url ->
+                url.endsWith(".apk", ignoreCase = true) &&
+                    (allowLoopbackForTests ||
+                        isAllowedGitHubReleaseUrl(url, asset = true, repository = repository))
             }
 
-            val assets =
-                (root["assets"] as? JsonArray)
-                    .orEmpty()
-                    .mapNotNull { it as? JsonObject }
-            val apkAsset =
-                assets.firstOrNull {
-                    val name = it.str("name")
-                    name.startsWith("elec-android-", ignoreCase = true) &&
-                        name.endsWith(".apk", ignoreCase = true)
-                }
-                    ?: assets.firstOrNull { it.str("name").endsWith(".apk", ignoreCase = true) }
-            val apkName = apkAsset?.str("name")?.takeIf { it.isNotBlank() }
-            val apkUrl =
-                apkAsset?.str("browser_download_url")?.takeIf { url ->
-                    url.endsWith(".apk", ignoreCase = true) &&
-                        (allowLoopbackForTests ||
-                            isAllowedGitHubReleaseUrl(url, asset = true, repository = repository))
-                }
+        val metadataAsset =
+            assets.firstOrNull {
+                it.str("name").equals("update-android.json", ignoreCase = true)
+            }
+        val sumsAsset =
+            assets.firstOrNull {
+                val name = it.str("name")
+                name.startsWith("SHA256SUMS-android", ignoreCase = true) &&
+                    name.endsWith(".txt", ignoreCase = true)
+            }
 
-            val metadataAsset =
-                assets.firstOrNull {
-                    it.str("name").equals("update-android.json", ignoreCase = true)
-                }
-            val sumsAsset =
-                assets.firstOrNull {
-                    val name = it.str("name")
-                    name.startsWith("SHA256SUMS-android", ignoreCase = true) &&
-                        name.endsWith(".txt", ignoreCase = true)
-                }
+        var versionCode: Long? = null
+        var versionName: String? = null
+        var sha256: String? = null
 
-            var versionCode: Long? = null
-            var versionName: String? = null
-            var sha256: String? = null
-
-            val metadataUrl =
-                metadataAsset?.str("browser_download_url")?.takeIf { url ->
+        val metadataUrl =
+            metadataAsset?.str("browser_download_url")?.takeIf { url ->
+                allowLoopbackForTests ||
+                    isAllowedGitHubReleaseUrl(url, asset = true, repository = repository)
+            }
+        if (metadataUrl != null) {
+            val metaText = fetchSmallTextFollowingAllowedRedirects(metadataUrl, userAgentVersion)
+            val meta =
+                runCatching { json.parseToJsonElement(metaText) as JsonObject }
+                    .getOrElse { throw IOException("update-android.json 解析失败") }
+            val pkg = meta.str("packageName")
+            if (pkg.isNotEmpty() && pkg != PRODUCTION_PACKAGE_NAME) {
+                throw IOException("更新包名与正式版不匹配")
+            }
+            versionCode = meta.long("versionCode")?.takeIf { it > 0L }
+            versionName = meta.str("versionName").takeIf { it.isNotBlank() }
+            sha256 =
+                meta.str("sha256").takeIf { SHA256_REGEX.matches(it) }?.lowercase()
+            if (versionCode == null || sha256 == null) {
+                throw IOException("update-android.json 缺少版本码或 SHA-256")
+            }
+        } else if (apkName != null) {
+            val sumsUrl =
+                sumsAsset?.str("browser_download_url")?.takeIf { url ->
                     allowLoopbackForTests ||
                         isAllowedGitHubReleaseUrl(url, asset = true, repository = repository)
                 }
-            if (metadataUrl != null) {
-                val metaText = fetchSmallTextFollowingAllowedRedirects(metadataUrl, userAgentVersion)
-                val meta =
-                    runCatching { json.parseToJsonElement(metaText) as JsonObject }
-                        .getOrElse { throw IOException("update-android.json 解析失败") }
-                val pkg = meta.str("packageName")
-                if (pkg.isNotEmpty() && pkg != PRODUCTION_PACKAGE_NAME) {
-                    throw IOException("更新包名与正式版不匹配")
-                }
-                versionCode = meta.long("versionCode")?.takeIf { it > 0L }
-                versionName = meta.str("versionName").takeIf { it.isNotBlank() }
-                sha256 =
-                    meta.str("sha256").takeIf { SHA256_REGEX.matches(it) }?.lowercase()
-                if (versionCode == null || sha256 == null) {
-                    throw IOException("update-android.json 缺少版本码或 SHA-256")
-                }
-            } else if (apkName != null) {
-                val sumsUrl =
-                    sumsAsset?.str("browser_download_url")?.takeIf { url ->
-                        allowLoopbackForTests ||
-                            isAllowedGitHubReleaseUrl(url, asset = true, repository = repository)
-                    }
-                if (sumsUrl != null) {
-                    val sumsText =
-                        fetchSmallTextFollowingAllowedRedirects(sumsUrl, userAgentVersion)
-                    sha256 = parseSha256FromSums(sumsText, apkName)
-                }
+            if (sumsUrl != null) {
+                val sumsText =
+                    fetchSmallTextFollowingAllowedRedirects(sumsUrl, userAgentVersion)
+                sha256 = parseSha256FromSums(sumsText, apkName)
             }
-
-            val notes =
-                root
-                    .str("body")
-                    .lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("#") }
-                    .take(4)
-                    .joinToString("\n")
-                    .take(280)
-
-            ReleaseUpdateInfo(
-                tagName = tagName,
-                htmlUrl = htmlUrl,
-                apkUrl = apkUrl,
-                apkName = apkName,
-                versionName = versionName,
-                versionCode = versionCode,
-                sha256 = sha256,
-                notesSummary = notes,
-            )
         }
+
+        val notes =
+            root
+                .str("body")
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .take(4)
+                .joinToString("\n")
+                .take(280)
+
+        return ReleaseUpdateInfo(
+            tagName = tagName,
+            htmlUrl = htmlUrl,
+            apkUrl = apkUrl,
+            apkName = apkName,
+            versionName = versionName,
+            versionCode = versionCode,
+            sha256 = sha256,
+            notesSummary = notes,
+        )
+    }
 
     suspend fun downloadVerifiedApk(
         release: ReleaseUpdateInfo,
         cacheDir: File,
-        userAgentVersion: String = "0.7.0",
+        userAgentVersion: String = "0.7.1",
         onProgress: (Int) -> Unit = {},
     ): File =
         withContext(Dispatchers.IO) {
@@ -302,7 +450,7 @@ class GitHubReleaseUpdater(
                     ?: throw IOException("缺少官方 SHA-256 校验值，已拒绝应用内下载，请前往发布页核对")
             if (
                 !allowLoopbackForTests &&
-                    !isAllowedGitHubReleaseUrl(apkUrl, asset = true, repository = repository)
+                    !isAllowedOfficialUpdateUrl(apkUrl, asset = true, repository = repository)
             ) {
                 throw IOException("安装包下载地址不受信任")
             }
@@ -433,7 +581,7 @@ class GitHubReleaseUpdater(
         if (allowLoopbackForTests && (url.host == "127.0.0.1" || url.host == "localhost")) {
             return
         }
-        if (url.scheme != "https" || url.host !in ALLOWED_GITHUB_HOSTS) {
+        if (url.scheme != "https" || url.host !in ALLOWED_DOWNLOAD_HOSTS) {
             throw IOException("拒绝访问非官方更新主机：${url.host}")
         }
     }

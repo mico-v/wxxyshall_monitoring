@@ -25,6 +25,9 @@ data class CollectionResult(
     val busy: Boolean = false,
 )
 
+internal fun CollectionResult.hasChangesToPublish(): Boolean =
+    !busy && (success > 0 || failed > 0 || authExpired)
+
 class Collector(
     private val database: AppDatabase,
     private val targetRepository: TargetRepository,

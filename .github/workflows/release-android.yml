@@ -140,6 +140,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            .github/scripts/publish-cloudflare-release.sh
             android/app/build.gradle.kts
           sparse-checkout-cone-mode: false
 
@@ -173,3 +174,20 @@ jobs:
           files: release/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      - name: 同步 Android Release 到 wxxyshall.mioc.cc
+        env:
+          CLOUDFLARE_RELEASE_ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_RELEASE_ADMIN_TOKEN }}
+          WXXYSYSHALL_RELEASE_ENDPOINT: https://wxxyshall.mioc.cc
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_RELEASE_ADMIN_TOKEN:-}" ]; then
+            echo "::warning::CLOUDFLARE_RELEASE_ADMIN_TOKEN 未配置，跳过官方分发同步"
+            exit 0
+          fi
+          VERSION_CODE=$(jq -r '.versionCode' release/update-android.json)
+          VERSION_NAME=$(jq -r '.versionName' release/update-android.json)
+          APK_NAME=$(jq -r '.apkName' release/update-android.json)
+          bash .github/scripts/publish-cloudflare-release.sh \
+            android "$GITHUB_REF_NAME" "$VERSION_NAME" "$VERSION_CODE" \
+            release "release/$APK_NAME"

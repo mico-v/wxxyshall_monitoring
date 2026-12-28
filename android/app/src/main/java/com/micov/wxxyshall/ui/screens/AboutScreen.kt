@@ -61,7 +61,7 @@ import com.micov.wxxyshall.ui.components.Panel
 import com.micov.wxxyshall.ui.components.SectionHeading
 import com.micov.wxxyshall.ui.components.StatusPill
 import com.micov.wxxyshall.update.AppUpdateUiState
-import com.micov.wxxyshall.update.GitHubReleaseUpdater
+import com.micov.wxxyshall.update.ReleaseUpdater
 import com.micov.wxxyshall.update.isReleaseNewer
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -113,7 +113,7 @@ fun AboutScreen(onBack: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val updater = remember { GitHubReleaseUpdater() }
+    val updater = remember { ReleaseUpdater() }
     var updateState by remember { mutableStateOf(AppUpdateUiState()) }
     var waitingForInstallPermission by remember { mutableStateOf(false) }
 
@@ -121,11 +121,11 @@ fun AboutScreen(onBack: () -> Unit) {
         remember(context) {
             runCatching {
                     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                    val versionName = info.versionName.orEmpty().ifBlank { "0.7.0" }
+                    val versionName = info.versionName.orEmpty().ifBlank { "0.7.1" }
                     val versionCode = PackageInfoCompat.getLongVersionCode(info)
                     versionName to versionCode
                 }
-                .getOrDefault("0.7.0" to 10L)
+                .getOrDefault("0.7.1" to 11L)
         }
     val versionName = packageMeta.first
     val versionCode = packageMeta.second
@@ -164,7 +164,7 @@ fun AboutScreen(onBack: () -> Unit) {
         waitingForInstallPermission = false
         runCatching {
                 val installIntent =
-                    GitHubReleaseUpdater.buildVerifiedInstallIntent(context, File(apkPath))
+                    ReleaseUpdater.buildVerifiedInstallIntent(context, File(apkPath))
                 context.startActivity(installIntent)
             }
             .onFailure { error ->
@@ -191,7 +191,7 @@ fun AboutScreen(onBack: () -> Unit) {
 
     fun checkForUpdates() {
         if (updateState.checking || updateState.downloading) return
-        updateState = AppUpdateUiState(checking = true, statusMessage = "正在查询 GitHub 正式版…")
+        updateState = AppUpdateUiState(checking = true, statusMessage = "正在查询官方更新服务…")
         scope.launch {
             try {
                 val latest = updater.fetchLatest(userAgentVersion = versionName)
@@ -312,7 +312,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "纯本地 Android 宿舍电费监控、用电分析、桌面小组件、一卡通账单查询与校园卡充值客户端，直接访问学校接口，不经过任何第三方服务器。",
+                                text = "本地 Android 宿舍电费监控、用电分析、桌面小组件、一卡通账单查询与校园卡充值客户端。宿舍数据直接访问学校接口；版本更新与匿名分析上传仅在用户操作时访问官方端点。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -325,7 +325,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 Panel {
                     SectionHeading(
                         title = "应用更新",
-                        supportingText = "从官方 GitHub Releases 检查正式版，核验 SHA-256 与签名证书后安装",
+                        supportingText = "从 wxxyshall.mioc.cc 检查正式版（不可用时回退 GitHub Releases），核验 SHA-256 与签名证书后安装",
                     )
                     Spacer(Modifier.height(10.dp))
                     if (updateState.checking || updateState.downloading) {
@@ -481,11 +481,11 @@ fun AboutScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KeyValueRow("运行架构", "纯本地直连，无中转服务器")
+                        KeyValueRow("运行架构", "宿舍数据本地直连；更新与分析上传使用官方端点")
                         KeyValueRow("会话加密", "Android Keystore AES-GCM")
                         KeyValueRow("密码策略", "随机安全键盘本地映射，不落盘")
                         KeyValueRow("后台采集", "WorkManager（最短 15 分钟周期）")
-                        KeyValueRow("数据分析", "全部基于本地 Room 真实读数推算")
+                        KeyValueRow("数据分析", "本机计算；匿名预测数据仅在手动确认后上传")
                     }
                 }
             }

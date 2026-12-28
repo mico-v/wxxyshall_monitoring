@@ -168,3 +168,20 @@ jobs:
           files: release/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      - name: 同步服务端 Release 到 wxxyshall.mioc.cc
+        env:
+          CLOUDFLARE_RELEASE_ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_RELEASE_ADMIN_TOKEN }}
+          WXXYSYSHALL_RELEASE_ENDPOINT: https://wxxyshall.mioc.cc
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_RELEASE_ADMIN_TOKEN:-}" ]; then
+            echo "::warning::CLOUDFLARE_RELEASE_ADMIN_TOKEN 未配置，跳过官方分发同步"
+            exit 0
+          fi
+          VERSION_NAME=${GITHUB_REF_NAME#v}
+          bash .github/scripts/publish-cloudflare-release.sh \
+            server "$GITHUB_REF_NAME" "$VERSION_NAME" - release \
+            "release/elec-linux-amd64-${GITHUB_REF_NAME}.gz" \
+            "release/elec-linux-arm64-${GITHUB_REF_NAME}.gz" \
+            "release/elec-windows-amd64-${GITHUB_REF_NAME}.zip"

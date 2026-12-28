@@ -107,6 +107,37 @@ class AppUpdaterTest {
                 asset = true,
             )
         )
+
+        assertTrue(
+            isAllowedOfficialUpdateUrl(
+                "https://wxxyshall.mioc.cc/downloads/releases/android/v0.7.1/elec-android-v0.7.1.apk",
+                asset = true,
+            )
+        )
+        assertFalse(
+            isAllowedOfficialUpdateUrl(
+                "http://wxxyshall.mioc.cc/downloads/releases/android/v0.7.1/elec-android-v0.7.1.apk",
+                asset = true,
+            )
+        )
+        assertFalse(
+            isAllowedOfficialUpdateUrl(
+                "https://wxxyshall.mioc.cc/downloads/releases/android/v0.7.1/elec-android-v0.7.1.apk?mirror=evil",
+                asset = true,
+            )
+        )
+        assertFalse(
+            isAllowedOfficialUpdateUrl(
+                "https://wxxyshall.mioc.cc.evil.example/downloads/releases/android/v0.7.1/elec-android-v0.7.1.apk",
+                asset = true,
+            )
+        )
+        assertFalse(
+            isAllowedOfficialUpdateUrl(
+                "https://wxxyshall.mioc.cc/other/elec-android-v0.7.1.apk",
+                asset = true,
+            )
+        )
     }
 
     @Test
@@ -182,7 +213,8 @@ class AppUpdaterTest {
         )
 
         val updater =
-            GitHubReleaseUpdater(
+            ReleaseUpdater(
+                updateManifestUrl = null,
                 latestReleaseApiUrl = "$baseUrl/repos/latest",
                 allowLoopbackForTests = true,
             )
@@ -247,7 +279,8 @@ class AppUpdaterTest {
         )
 
         val updater =
-            GitHubReleaseUpdater(
+            ReleaseUpdater(
+                updateManifestUrl = null,
                 latestReleaseApiUrl = "$baseUrl/repos/latest",
                 allowLoopbackForTests = true,
             )
@@ -284,6 +317,124 @@ class AppUpdaterTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun officialDistributionManifestIsPreferredAndDownloadsVerifiedApk() = runTest {
+        val apkBytes = "official-cf-endpoint-apk-v0.7.1".encodeToByteArray()
+        val sha256 = sha256Hex(apkBytes)
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val apkName = "elec-android-v0.7.1.apk"
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "schemaVersion": 1,
+                      "component": "android",
+                      "tagName": "v0.7.1",
+                      "versionName": "0.7.1",
+                      "versionCode": 11,
+                      "publishedAt": "2026-12-28T04:00:00.000Z",
+                      "releaseUrl": "$baseUrl/releases/tag/v0.7.1",
+                      "notes": "Official endpoint release",
+                      "artifacts": [
+                        {
+                          "name": "$apkName",
+                          "url": "$baseUrl/downloads/releases/android/v0.7.1/$apkName",
+                          "sha256": "$sha256",
+                          "size": ${apkBytes.size},
+                          "contentType": "application/vnd.android.package-archive"
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(okio.Buffer().write(apkBytes))
+        )
+
+        val updater =
+            ReleaseUpdater(
+                updateManifestUrl = "$baseUrl/v1/updates/android",
+                latestReleaseApiUrl = "$baseUrl/should-not-be-called",
+                allowLoopbackForTests = true,
+            )
+        val latest = updater.fetchLatest("0.7.0")
+        assertNotNull(latest)
+        assertEquals("v0.7.1", latest!!.tagName)
+        assertEquals(11L, latest.versionCode)
+        assertEquals(sha256, latest.sha256)
+        assertEquals(apkName, latest.apkName)
+
+        val tempDir = Files.createTempDirectory("updater-official").toFile()
+        try {
+            val downloaded = updater.downloadVerifiedApk(latest, tempDir, "0.7.0")
+            assertArrayEquals(apkBytes, downloaded.readBytes())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+
+        assertEquals("/v1/updates/android", server.takeRequest().path)
+        assertEquals("/downloads/releases/android/v0.7.1/$apkName", server.takeRequest().path)
+    }
+
+    @Test
+    fun officialEndpointFailureFallsBackToGitHubRelease() = runTest {
+        val sha256 = "a".repeat(64)
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "tag_name": "v0.7.2",
+                      "draft": false,
+                      "prerelease": false,
+                      "html_url": "$baseUrl/mico-v/wxxyshall_monitoring/releases/tag/v0.7.2",
+                      "body": "- Fallback release",
+                      "assets": [
+                        {
+                          "name": "update-android.json",
+                          "browser_download_url": "$baseUrl/download/update-android.json"
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "packageName": "com.micov.wxxyshall",
+                      "versionCode": 12,
+                      "versionName": "0.7.2",
+                      "tagName": "v0.7.2",
+                      "sha256": "$sha256"
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val updater =
+            ReleaseUpdater(
+                updateManifestUrl = "$baseUrl/v1/updates/android",
+                latestReleaseApiUrl = "$baseUrl/repos/latest",
+                allowLoopbackForTests = true,
+            )
+        val latest = updater.fetchLatest("0.7.1")
+        assertEquals("v0.7.2", latest?.tagName)
+        assertEquals(12L, latest?.versionCode)
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

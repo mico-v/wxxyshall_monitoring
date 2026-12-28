@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.micov.wxxyshall.diagnostics.AnalyticsUploader
 import com.micov.wxxyshall.diagnostics.Diagnostics
 import com.micov.wxxyshall.domain.DormForecastBacktest
 import com.micov.wxxyshall.domain.Target
@@ -57,11 +58,22 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
     val scope = rememberCoroutineScope()
     var confirmEnable by remember { mutableStateOf(false) }
     var confirmEnableData by remember { mutableStateOf(false) }
+    var confirmUpload by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var backtests by remember { mutableStateOf<List<Pair<Target, DormForecastBacktest>>>(emptyList()) }
     var loadingBacktest by remember { mutableStateOf(false) }
+    val uploader = remember { AnalyticsUploader() }
+    val packageMeta =
+        remember(context) {
+            runCatching {
+                    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                    (info.versionName.orEmpty().ifBlank { "0.7.1" }) to context.packageName
+                }
+                .getOrDefault("0.7.1" to context.packageName)
+        }
 
     LaunchedEffect(viewModel, dataRecording) {
         if (viewModel != null) {
@@ -105,7 +117,7 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
                     Text(if (enabled) "已开启运行诊断记录" else "默认关闭", modifier = Modifier.weight(1f))
                     Switch(
                         checked = enabled,
-                        enabled = !busy,
+                        enabled = !busy && !uploading,
                         onCheckedChange = {
                             if (it) confirmEnable = true else Diagnostics.setEnabled(false)
                         },
@@ -122,7 +134,7 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
                         Modifier.fillMaxWidth()
                             .toggleable(
                                 value = dataRecording,
-                                enabled = !busy,
+                                enabled = !busy && !uploading,
                                 role = Role.Switch,
                                 onValueChange = { next ->
                                     if (next) confirmEnableData = true
@@ -139,12 +151,16 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(
-                            text = "导出 ZIP 时额外附带匿名化电表序列（readings_dataset.csv）与预测算法准确度回测（forecast_evaluation.json），用于调优续航模型",
+                            text = "导出 ZIP 或手动上传时附带匿名化电表序列（readings_dataset.csv）与预测算法准确度回测（forecast_evaluation.json），用于调优续航模型",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = dataRecording, onCheckedChange = null, enabled = !busy)
+                    Switch(
+                        checked = dataRecording,
+                        onCheckedChange = null,
+                        enabled = !busy && !uploading,
+                    )
                 }
 
                 Text(
@@ -152,9 +168,9 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy || uploading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 OutlinedButton(
-                    enabled = !busy,
+                    enabled = !busy && !uploading,
                     onClick = {
                         busy = true
                         feedback = null
@@ -196,7 +212,21 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
                         if (dataRecording) "导出诊断与预测评估 ZIP" else "导出诊断报告 ZIP"
                     )
                 }
-                TextButton(enabled = !busy, onClick = { confirmClear = true }) {
+                OutlinedButton(
+                    enabled = dataRecording && !busy && !uploading,
+                    onClick = { confirmUpload = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (uploading) "正在上传匿名分析数据…" else "上传匿名分析数据")
+                }
+                if (!dataRecording) {
+                    Text(
+                        "开启“记录读数与预测评估数据”后可手动上传匿名分析包。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(enabled = !busy && !uploading, onClick = { confirmClear = true }) {
                     Text("清除诊断日志与已导出报告")
                 }
                 (storageError ?: feedback)?.let {
@@ -319,6 +349,49 @@ internal fun DiagnosticsCard(viewModel: AppViewModel? = null) {
                 }
             },
             dismissButton = { TextButton(onClick = { confirmEnableData = false }) { Text("取消") } },
+        )
+    }
+
+    if (confirmUpload) {
+        AlertDialog(
+            onDismissRequest = { confirmUpload = false },
+            title = { Text("上传匿名分析数据？") },
+            text = {
+                Text(
+                    "本次会生成并上传一个 ZIP，只包含匿名宿舍槽位读数序列、预测算法回测结果，以及应用版本、导出时间和隐私说明。不会上传诊断日志、设备型号、账号、密码、Token、订单号、真实房间名或 HTTP 内容。文件将保存到 wxxyshall.mioc.cc 的 Cloudflare R2 存储，整个过程需要你手动确认。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmUpload = false
+                        uploading = true
+                        feedback = null
+                        scope.launch {
+                            try {
+                                val bundle = Diagnostics.exportAnalytics()
+                                val requestId =
+                                    uploader.upload(
+                                        bundle = bundle,
+                                        appVersion = packageMeta.first,
+                                        packageName = packageMeta.second,
+                                    )
+                                feedback =
+                                    "匿名分析数据已上传（编号 ${requestId.take(8)}，${bundle.size} 字节）。"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                feedback = error.message ?: "匿名分析数据上传失败，请稍后重试。"
+                            } finally {
+                                uploading = false
+                            }
+                        }
+                    }
+                ) {
+                    Text("确认上传")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmUpload = false }) { Text("取消") } },
         )
     }
 

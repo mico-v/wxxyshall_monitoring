@@ -360,6 +360,20 @@ object Diagnostics {
         done.await()
     }
 
+    suspend fun exportAnalytics(): ByteArray =
+        withContext(Dispatchers.IO) {
+            check(dataRecordingState.value) { "Readings and forecast data recording is disabled" }
+            flush()
+            val application = checkNotNull(app)
+            val artifacts = checkNotNull(dataExporter) { "Analytics exporter is unavailable" }.invoke()
+            val info = application.packageManager.getPackageInfo(application.packageName, 0)
+            AnalyticsBundle.build(
+                artifacts = artifacts,
+                appVersion = info.versionName.orEmpty().ifBlank { "unknown" },
+                packageName = application.packageName,
+            )
+        }
+
     suspend fun clear() {
         val done = CompletableDeferred<Unit>()
         commands.send(Command.Clear(done))
